@@ -49,25 +49,51 @@ async function getAccessToken(appId, appSecret, cache) {
 }
 
 /**
+ * 组装图片素材表单：media 字段带文件名和 MIME。
+ * @param {Buffer} buffer
+ * @param {string} filename
+ * @param {string} fallback 文件名缺省时用
+ */
+function imageForm(buffer, filename, fallback) {
+  const form = new FormData();
+  form.append(
+    "media",
+    new Blob([new Uint8Array(buffer)], { type: mimeOf(filename) }),
+    path.basename(filename) || fallback,
+  );
+  return form;
+}
+
+/**
  * 上传图文正文图片（不占素材库额度），返回 mmbiz CDN URL。
  * @param {string} token
  * @param {Buffer} buffer
  * @param {string} filename
  */
 async function uploadContentImage(token, buffer, filename) {
-  const form = new FormData();
-  form.append(
-    "media",
-    new Blob([new Uint8Array(buffer)], { type: mimeOf(filename) }),
-    path.basename(filename) || "image.png",
-  );
   return wechatJson(
     `https://api.weixin.qq.com/cgi-bin/media/uploadimg?access_token=${encodeURIComponent(token)}`,
-    { method: "POST", body: form },
+    { method: "POST", body: imageForm(buffer, filename, "image.png") },
   ).then((d) => {
     if (!d.url) throw Error("正文图片上传未返回 url");
     return d.url;
   });
+}
+
+/**
+ * 上传正文动图。正文图片接口只收 JPG、PNG，动图要走永久素材接口（10 MB 以内的 GIF）；
+ * 返回的 URL 放进正文能保持动图，占用公众号素材库的图片额度。
+ * @param {string} token
+ * @param {Buffer} buffer
+ * @param {string} filename
+ */
+async function uploadContentGif(token, buffer, filename) {
+  const data = await wechatJson(
+    `https://api.weixin.qq.com/cgi-bin/material/add_material?access_token=${encodeURIComponent(token)}&type=image`,
+    { method: "POST", body: imageForm(buffer, filename, "block.gif") },
+  );
+  if (!data.url) throw Error("动图上传未返回 url");
+  return data.url;
 }
 
 /**
@@ -77,15 +103,9 @@ async function uploadContentImage(token, buffer, filename) {
  * @param {string} filename
  */
 async function uploadPermanentImage(token, buffer, filename) {
-  const form = new FormData();
-  form.append(
-    "media",
-    new Blob([new Uint8Array(buffer)], { type: mimeOf(filename) }),
-    path.basename(filename) || "cover.jpg",
-  );
   const data = await wechatJson(
     `https://api.weixin.qq.com/cgi-bin/material/add_material?access_token=${encodeURIComponent(token)}&type=image`,
-    { method: "POST", body: form },
+    { method: "POST", body: imageForm(buffer, filename, "cover.jpg") },
   );
   if (!data.media_id) throw Error("封面上传未返回 media_id");
   return data.media_id;
@@ -159,6 +179,7 @@ function readImageForUpload(filePath, maxBytes = 1024 * 1024) {
 module.exports = {
   getAccessToken,
   uploadContentImage,
+  uploadContentGif,
   uploadPermanentImage,
   addDraft,
   readImageFile,

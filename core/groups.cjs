@@ -85,6 +85,7 @@ function upsertGroup(core, data) {
   core.store.groups[name] = {
     backupPath: entry.backupPath || "",
   };
+  saveGroups(core);
   core.save();
   core.reload();
   return core.publicState();
@@ -98,6 +99,7 @@ function deleteGroup(core, name) {
   const n = core.normalizeGroupName(name);
   if (!core.store.groups?.[n]) throw Error("分组不存在");
   delete core.store.groups[n];
+  saveGroups(core);
   core.save();
   return core.publicState();
 }
@@ -119,6 +121,7 @@ function setGroupBackupPath(core, name, dirPath) {
       throw Error("请选择有效的文件夹");
     core.store.groups[n].backupPath = fs.realpathSync(dirPath);
   }
+  saveGroups(core);
   core.save();
   return core.publicState();
 }
@@ -222,6 +225,62 @@ function archiveRecords(core, rel) {
         .materials || [],
   };
 }
+/** 分组在内容仓库里的位置（相对仓库根目录） */
+function groupsFile(core) {
+  return core.vault.meta + "/groups.json";
+}
+
+/**
+ * 读取仓库里的分组。仓库里还没有这个文件、而 workspace.json 里还留着旧的 groups 键时，
+ * 把旧分组迁进来：先备份 workspace.json，再写仓库，然后把旧的 groups 键去掉。迁移只发生一次。
+ * 只认 workspace.json 里的旧键，不认内存里的分组——切换仓库时，内存里是上一个仓库的分组。
+ * @returns {Record<string, { backupPath: string }>}
+ */
+function loadGroups(core) {
+  const file = groupsFile(core);
+  const abs = core.vault.p(file);
+  if (fs.existsSync(abs)) {
+    try {
+      return core.vault.json(file, {});
+    } catch {
+      // 文件损坏：留个底，当作没有分组，不让仓库打不开
+      fs.copyFileSync(
+        abs,
+        abs.replace(/groups\.json$/, "groups.corrupt." + Date.now() + ".json"),
+      );
+      return {};
+    }
+  }
+  const ws = path.join(core.data, "workspace.json");
+  let settings = null;
+  try {
+    settings = JSON.parse(fs.readFileSync(ws, "utf8"));
+  } catch {}
+  const legacy =
+    settings?.groups && typeof settings.groups === "object" ? settings.groups : {};
+  if (!Object.keys(legacy).length) return {};
+  if (fs.existsSync(ws))
+    fs.copyFileSync(ws, path.join(core.data, "workspace." + Date.now() + ".json"));
+  try {
+    core.vault.writeJSON(file, legacy);
+  } catch (e) {
+    // 仓库写不进去：旧数据留在 workspace.json 里，下次打开再试
+    console.error("分组迁移失败：" + e.message);
+    return legacy;
+  }
+  if (settings && typeof settings === "object") {
+    delete settings.groups;
+    fs.writeFileSync(ws + ".tmp", JSON.stringify(settings, null, 2));
+    fs.renameSync(ws + ".tmp", ws);
+  }
+  return legacy;
+}
+
+/** 把当前分组写进仓库 */
+function saveGroups(core) {
+  core.vault.writeJSON(groupsFile(core), core.store.groups || {});
+}
+
 module.exports = {
   readPublished,
   setAccountBackupPath,
@@ -230,6 +289,8 @@ module.exports = {
   deleteGroup,
   setGroupBackupPath,
   setArticleGroup,
+  loadGroups,
+  saveGroups,
   backupPublished,
   openVaultFile,
   archiveRecords,

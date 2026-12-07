@@ -133,7 +133,7 @@ test("galleryImages 归档图片回退发布时间排序", () => {
 });
 
 test("galleryGridHTML 空态与卡片转义", () => {
-  assert.match(mod.galleryGridHTML([]), /empty-state/);
+  assert.match(mod.galleryGridHTML([]), /empty-state-text">文章里还没有配图<\/p>/);
   const html = mod.galleryGridHTML([
     {
       src: "inkasset://vault/a.png",

@@ -41,6 +41,10 @@ button *,
   -webkit-user-select: none;
   -webkit-user-drag: none;
 }
+/* 显式标记可拖的按钮要保持可拖（上面的 none 是为了不让按钮跟着窗口拖动） */
+button[draggable="true"] {
+  -webkit-user-drag: element;
+}
 button:hover {
   background: #ebebeb;
 }

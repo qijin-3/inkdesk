@@ -120,6 +120,9 @@ function normalizeAccountEntry(a) {
   };
 }
 
+/** 动图上限：与公众号永久素材接口一致，插入时就拦住，推送时不会超限 */
+const GIF_MAX_BYTES = 10 * 1024 * 1024;
+
 const compact = (account) =>
   `# ${accountLabel(account)} · 写作约定\n\n## 我是谁\n持续记录自己的判断与实践，写给关心同类问题的读者。\n\n## 怎么表达\n- 像与朋友聊天，具体、坦诚；保留自己的判断和不确定性。\n- 从真实问题或经历出发，有用时给出例子；不强制套结构、金句或行动清单。\n- 不编造经历、效果、引用和数据；避免焦虑营销与夸张承诺。\n\n## 怎么协作\n- 我写、我决定；AI 只处理本次按钮或对话的要求，改稿先预览。\n- 核查区分事实、观点和推测；没有来源的关键事实标为待核实。\n- 定稿前由我确认，保存版本后移入本账号 Archive；平台数据来自文章 YAML。\n`;
 class Vault {
@@ -839,7 +842,12 @@ class Vault {
       "---\n" + y.toString() + "---\n" + body,
     );
   }
-  finalize(id) {
+  /**
+   * 定稿归档：02_Drafts 硬链接到 03_Archive 后删除原文件。
+   * @param {string} id
+   * @param {{ publishAt?: string|null }} [opts] 发布日期，写入 YAML「发布时间」
+   */
+  finalize(id, opts = {}) {
     const item = this.index[id];
     if (!item || item.status !== "draft") throw Error("草稿不存在或已归档");
     const from = this.p(item.path),
@@ -849,6 +857,14 @@ class Vault {
     const raw = fs.readFileSync(from, "utf8");
     if (this.cache.get(id)?.raw !== raw)
       throw Error("草稿在外部发生变化，请刷新后重新确认");
+    // 发布日期与归档同一步写入 YAML「发布时间」：不经 saveDoc，不留「自动保存前」快照
+    const publishAt = normalizePublishAt(opts.publishAt);
+    let next = raw;
+    if (publishAt) {
+      const { yaml, body } = split(raw);
+      yaml.set("发布时间", publishAt);
+      next = "---\n" + yaml.toString() + "---\n" + body;
+    }
     const legacy = files(path.dirname(from))
       .filter(
         (p) =>
@@ -857,7 +873,13 @@ class Vault {
       .map((p) => ({ path: p, raw: fs.readFileSync(p, "utf8") }));
     for (const v of legacy)
       this.version(id, split(v.raw).body, "历史 AI 版本", v.raw);
-    this.version(id, split(raw).body, "定稿", raw);
+    this.version(id, split(next).body, "定稿", next);
+    // 先把带日期的内容写回草稿并同步缓存，再硬链接：写回失败时文件还没有移动
+    if (next !== raw) {
+      atomic(from, next);
+      const hit = this.cache.get(id);
+      if (hit) this.cache.set(id, { ...hit, raw: next });
+    }
     fs.mkdirSync(path.dirname(to), { recursive: true });
     // Exclusive link prevents overwrite even if another writer creates the destination.
     fs.linkSync(from, to);
@@ -949,6 +971,8 @@ class Vault {
       bytes.length > 20 * 1024 * 1024
     )
       throw Error("图片格式或大小不支持");
+    if (/^\.gif$/i.test(ext) && bytes.length > GIF_MAX_BYTES)
+      throw Error("动图超过 10 MB，请压缩后再插入");
     const date = new Date(),
       pad = (v, n = 2) => String(v).padStart(n, "0");
     const stamp =
@@ -1222,6 +1246,44 @@ class Vault {
   }
 
   /**
+   * 写入草稿 YAML「发布时间」（计划日期）：只改这一个字段，不产生版本快照。
+   * 元数据与缓存一并更新，之后的自动保存不会把旧日期写回。
+   * @param {string} rel vault 相对路径（草稿）
+   * @param {string|null} date YYYY-MM-DD；null 清除
+   */
+  setPublishAt(rel, date) {
+    if (
+      typeof rel !== "string" ||
+      !rel.includes("/02_Drafts/") ||
+      !rel.endsWith(".md")
+    )
+      throw Error("只能给草稿设置发布时间");
+    const key = date == null ? null : normalizePublishAt(date);
+    if (date != null && !key) throw Error("日期格式应为 YYYY-MM-DD");
+    const abs = this.p(rel);
+    if (!fs.existsSync(abs)) throw Error("文件不存在");
+    const found = Object.entries(this.index).find(([, v]) => v.path === rel);
+    const id = found?.[0];
+    if (!id || this.index[id].status !== "draft")
+      throw Error("草稿不存在或已归档");
+    const raw = fs.readFileSync(abs, "utf8");
+    const { yaml, body } = split(raw);
+    yaml.set("发布时间", key);
+    const next = "---\n" + yaml.toString() + "---\n" + body;
+    if (next !== raw) atomic(abs, next);
+    const meta = this.json(`${this.meta}/articles/${id}.json`, {});
+    if (key) meta.publishAt = key;
+    else delete meta.publishAt;
+    this.writeJSON(`${this.meta}/articles/${id}.json`, meta);
+    const hit = this.cache.get(id);
+    if (hit) {
+      const doc = JSON.parse(hit.doc);
+      doc.publishAt = key;
+      this.cache.set(id, { raw: next, doc: JSON.stringify(doc) });
+    }
+  }
+
+  /**
    * 重命名文章 YAML 中的分组标签。
    * @param {string} from
    * @param {string} to
@@ -1382,6 +1444,7 @@ module.exports = {
   split,
   clean,
   compact,
+  GIF_MAX_BYTES,
   normalizeAccountMode,
   normalizeAccountEntry,
   normalizePublishAt,

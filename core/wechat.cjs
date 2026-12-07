@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const wechatMp = require("../wechat-mp.cjs");
 const wechatImage = require("../wechat-image.cjs");
+const { GIF_MAX_BYTES } = require("../vault.cjs");
 
 /**
  * 对外暴露的各账号公众号配置快照。
@@ -40,11 +41,6 @@ async function testWechatToken(core, payload = {}) {
  */
 async function pushWechatDraft(core, payload) {
   const cfg = wechatConfig(core, payload?.account);
-  const token = await wechatMp.getAccessToken(
-    cfg.appId,
-    cfg.appSecret,
-    wechatTokenBucket(core, cfg.appId),
-  );
   let html = String(payload.html || "");
   if (!html.trim()) throw Error("正文为空");
 
@@ -55,20 +51,48 @@ async function pushWechatDraft(core, payload) {
       ),
     ),
   ];
+  // 先把所有图片读完：有超限的动图就整次失败，不发任何请求
+  const images = srcs.map((src) => ({
+    src,
+    loaded: loadWechatImageBuffer(core, src),
+  }));
+  const token = await wechatMp.getAccessToken(
+    cfg.appId,
+    cfg.appSecret,
+    wechatTokenBucket(core, cfg.appId),
+  );
   const uploadedFiles = [];
   let blockImageCount = 0;
-  for (const src of srcs) {
-    const loaded = loadWechatImageBuffer(core, src);
+  let gifCount = 0;
+  let gifFailed = 0;
+  for (const { src, loaded } of images) {
     if (!loaded) {
       // 去掉无法解析的 src，避免残留超长 data URL
       html = html.split(src).join("");
       continue;
     }
-    const url = await wechatMp.uploadContentImage(
-      token,
-      loaded.buf,
-      loaded.name,
-    );
+    let url;
+    if (!loaded.gif) {
+      url = await wechatMp.uploadContentImage(token, loaded.buf, loaded.name);
+    } else {
+      // 动图走永久素材接口（正文图片接口只收 JPG、PNG）
+      try {
+        url = await wechatMp.uploadContentGif(token, loaded.buf, loaded.name);
+        gifCount++;
+      } catch (e) {
+        // 上传失败就退回静态图：文章照常推送，结果里说明有几张没保住动图
+        console.error(
+          `动图上传失败，已改为静态图：${loaded.name}：${e?.message || e}`,
+        );
+        const flat = wechatImage.ensureImageMaxBytes(
+          loaded.buf,
+          wechatImage.CONTENT_MAX_BYTES,
+          loaded.name,
+        );
+        url = await wechatMp.uploadContentImage(token, flat.buf, flat.name);
+        gifFailed++;
+      }
+    }
     html = html.split(src).join(url);
     if (loaded.filePath) uploadedFiles.push(loaded.filePath);
     else blockImageCount++;
@@ -119,14 +143,17 @@ async function pushWechatDraft(core, payload) {
     media_id: mediaId,
     title,
     imageCount: uploadedFiles.length + blockImageCount,
+    gifCount,
+    gifFailed,
   };
 }
 
 /**
  * 把 img src 读成上传缓冲：支持 data URL 与本地路径。
- * 超过 uploadimg 上限或非公众号格式时自动压成 JPEG。
+ * 普通图片超过 uploadimg 上限或非公众号格式时自动压成 JPEG。
+ * 动图（GIF）原样返回并标记 gif，由调用方走永久素材接口；超过动图上限直接报错，不压成静态图。
  * @param {string} src
- * @returns {{ buf: Buffer, name: string, filePath?: string }|null}
+ * @returns {{ buf: Buffer, name: string, filePath?: string, gif?: true }|null}
  */
 function loadWechatImageBuffer(core, src) {
   if (!src) return null;
@@ -138,6 +165,10 @@ function loadWechatImageBuffer(core, src) {
     if (!buf.length) return null;
     const ext = /image\/(png|jpe?g|gif|webp|bmp)/i.exec(meta)?.[1] || "png";
     const rawName = `block.${ext === "jpeg" ? "jpg" : ext}`;
+    if (ext.toLowerCase() === "gif") {
+      assertGifSize(buf.length);
+      return { buf, name: rawName, gif: true };
+    }
     const ensured = wechatImage.ensureImageMaxBytes(
       buf,
       wechatImage.CONTENT_MAX_BYTES,
@@ -147,6 +178,16 @@ function loadWechatImageBuffer(core, src) {
   }
   const filePath = resolveWechatImageSrc(core, src);
   if (!filePath) return null;
+  if (/\.gif$/i.test(filePath)) {
+    // 先看大小再读，超限的不往内存里装
+    assertGifSize(fs.statSync(filePath).size);
+    return {
+      buf: fs.readFileSync(filePath),
+      name: path.basename(filePath),
+      filePath,
+      gif: true,
+    };
+  }
   const ensured = wechatMp.readImageForUpload(
     filePath,
     wechatImage.CONTENT_MAX_BYTES,
@@ -156,6 +197,15 @@ function loadWechatImageBuffer(core, src) {
     name: ensured.name,
     filePath,
   };
+}
+
+/**
+ * 动图超过上限：插入时已经拦过，这里是给旧草稿、或文件在仓库外被换过兜底。
+ * @param {number} bytes
+ */
+function assertGifSize(bytes) {
+  if (bytes > GIF_MAX_BYTES)
+    throw Error("正文里的动图超过 10 MB，请压缩后重新插入");
 }
 
 /**

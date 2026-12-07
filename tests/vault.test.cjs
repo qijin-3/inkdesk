@@ -279,3 +279,24 @@ test("外部删除文件夹后 listDraftProjects 不再返回", (t) => {
   fs.rmSync(v.p("Demo_AI/02_Drafts/Muxin"), { recursive: true, force: true });
   assert.deepEqual(v.listDraftProjects("Demo_AI"), []);
 });
+
+test("image 动图上限 10 MB：恰好可插入，多 1 字节拒绝且不落盘；其他图片仍是 20 MB", (t) => {
+  const v = fixture(t);
+  const { GIF_MAX_BYTES } = require("../vault.cjs");
+  assert.equal(GIF_MAX_BYTES, 10 * 1024 * 1024);
+  const ok = v.image("文章一", Buffer.alloc(GIF_MAX_BYTES), ".gif");
+  assert.match(decodeURIComponent(ok), /Attachment\/文章一\/file-\d{17}\.gif$/);
+  assert.throws(
+    () => v.image("文章一", Buffer.alloc(GIF_MAX_BYTES + 1), ".gif"),
+    /动图超过 10 MB，请压缩后再插入/,
+  );
+  const gifs = fs.readdirSync(v.p("Attachment/文章一")).filter((f) =>
+    f.endsWith(".gif"),
+  );
+  assert.equal(gifs.length, 1, "被拒绝的那张不落盘");
+  // 其他图片格式不适用动图上限：仍是原来的 20 MB
+  assert.throws(
+    () => v.image("文章一", Buffer.alloc(20 * 1024 * 1024 + 1), ".png"),
+    /图片格式或大小不支持/,
+  );
+});

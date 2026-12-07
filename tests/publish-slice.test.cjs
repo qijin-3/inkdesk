@@ -85,3 +85,33 @@ test("showUnmatchedMatcher 参数化纯逻辑可加载", () => {
   const { showUnmatchedMatcher } = mods["import-match"];
   assert.equal(typeof showUnmatchedMatcher, "function");
 });
+
+test("pushedDraftMessage：上传了图片带数量，其中有动图再点明", () => {
+  const { pushedDraftMessage } = mods.publish;
+  assert.equal(typeof pushedDraftMessage, "function");
+  assert.equal(
+    pushedDraftMessage({ title: "标题", imageCount: 3, gifCount: 1 }),
+    "已推送到草稿箱「标题」（上传 3 张图，其中 1 张动图）",
+  );
+  assert.equal(
+    pushedDraftMessage({ title: "标题", imageCount: 3 }),
+    "已推送到草稿箱「标题」（上传 3 张图）",
+  );
+  assert.equal(
+    pushedDraftMessage({ title: "标题", imageCount: 0, gifCount: 0 }),
+    "已推送到草稿箱「标题」",
+  );
+  assert.equal(
+    pushedDraftMessage({ title: "标题", imageCount: 1234 }),
+    "已推送到草稿箱「标题」（上传 1,234 张图）",
+  );
+  // 有动图上传失败、已改成静态图时点明
+  assert.equal(
+    pushedDraftMessage({ title: "标题", imageCount: 2, gifCount: 0, gifFailed: 1 }),
+    "已推送到草稿箱「标题」（上传 2 张图，其中 1 张动图上传失败、已改为静态图）",
+  );
+  assert.equal(
+    pushedDraftMessage({ title: "标题", imageCount: 3, gifCount: 2, gifFailed: 1 }),
+    "已推送到草稿箱「标题」（上传 3 张图，其中 2 张动图，1 张上传失败、已改为静态图）",
+  );
+});

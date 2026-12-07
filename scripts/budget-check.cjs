@@ -8,8 +8,8 @@ const root = path.join(__dirname, "..");
 const BUDGET = {
   "bundle.js": 1450 * 1024,
   "bundle.js.gz": 345 * 1024,
-  "renderer.js_lines": 5480,
-  "style.css_total_lines": 6160,
+  "renderer.js_lines": 5413, // 2026-12-07 基线：推送成功的提示改由 ui/publish.js 拼（2026-12-05 基线 5416：灵感库、仪表盘、模型选择菜单、账号详情页的纯模板搬进 ui/）
+  "style.css_total_lines": 7069, // 2026-12-05 基线：日历、总览、发布对话框样式（styles/calendar.css），提示条移到底部、窄屏日历
 };
 const MODE = process.argv.includes("--warn") ? "warn" : "strict";
 const failures = [];

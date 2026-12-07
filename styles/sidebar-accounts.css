@@ -163,7 +163,8 @@
 .account-backup-field .settings-path-row {
   margin-top: 6px;
 }
-.backup-remember {
+/* 限定在 .dialog 内：.dialog label 的 display:block 优先级更高，会把复选框和说明挤成两行 */
+.dialog .backup-remember {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -171,7 +172,7 @@
   color: #555555;
   font-size: 12px;
 }
-.backup-remember input {
+.dialog .backup-remember input {
   width: auto;
   margin: 0;
 }

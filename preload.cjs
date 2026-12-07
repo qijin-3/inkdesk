@@ -54,6 +54,7 @@ const channels = [
   "draft-project-create",
   "draft-project-delete",
   "draft-move",
+  "draft-schedule",
   "materials-list",
   "materials-read",
   "materials-delete",

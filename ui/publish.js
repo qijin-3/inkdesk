@@ -1,4 +1,4 @@
-import { isWeb } from "./dom.js";
+import { fmtCount, isWeb } from "./dom.js";
 import { blockPlainText, safeHTML, splitWechatH1 } from "./html.js";
 import {
   renderWechatH1Png,
@@ -227,4 +227,24 @@ export async function publishHTMLInner(md, opts = {}) {
     );
   });
   return `<section style="font-family:${sans};font-size:15px;line-height:1.75;color:#111;padding:8px;max-width:768px;">${d.body.innerHTML}</section>`;
+}
+
+/**
+ * 推送成功的提示：上传了图片时带数量，其中有动图再点明几张；
+ * 有动图上传失败、被改成静态图的，也点明几张。
+ * @param {{ title?: string, imageCount?: number, gifCount?: number, gifFailed?: number }} result
+ */
+export function pushedDraftMessage(result) {
+  let images = "";
+  if (result?.imageCount) {
+    images = `（上传 ${fmtCount(result.imageCount)} 张图`;
+    if (result.gifCount)
+      images += `，其中 ${fmtCount(result.gifCount)} 张动图`;
+    if (result.gifFailed)
+      images += result.gifCount
+        ? `，${fmtCount(result.gifFailed)} 张上传失败、已改为静态图`
+        : `，其中 ${fmtCount(result.gifFailed)} 张动图上传失败、已改为静态图`;
+    images += "）";
+  }
+  return `已推送到草稿箱「${result?.title || ""}」${images}`;
 }

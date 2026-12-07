@@ -141,3 +141,263 @@ test("pushWechatDraft 上传块图后正文不含 data URL 且低于长度上限
     fs.unlinkSync(coverPath);
   }
 });
+
+/** 替身 fetch：记下请求地址和表单里的文件，按 replies 依次回应 */
+async function stubWechatFetch(calls, replies) {
+  const orig = global.fetch;
+  let i = 0;
+  global.fetch = async (url, init) => {
+    const media = init.body.get("media");
+    calls.push({
+      url: String(url),
+      method: init.method,
+      name: media.name,
+      type: media.type,
+      bytes: Buffer.from(await media.arrayBuffer()),
+    });
+    return { json: async () => replies[i++ % replies.length] };
+  };
+  return () => {
+    global.fetch = orig;
+  };
+}
+
+test("uploadContentGif 走永久素材接口，表单里是 GIF 原始字节", async () => {
+  const wechatMp = require("../wechat-mp.cjs");
+  const calls = [];
+  const restore = await stubWechatFetch(calls, [
+    { media_id: "MID", url: "https://mmbiz.qpic.cn/gif/0" },
+  ]);
+  try {
+    const gif = Buffer.from("GIF89a-original-bytes");
+    const url = await wechatMp.uploadContentGif("tok", gif, "block.gif");
+    assert.equal(url, "https://mmbiz.qpic.cn/gif/0");
+    assert.equal(calls.length, 1);
+    assert.match(
+      calls[0].url,
+      /^https:\/\/api\.weixin\.qq\.com\/cgi-bin\/material\/add_material\?access_token=tok&type=image$/,
+    );
+    assert.equal(calls[0].method, "POST");
+    assert.equal(calls[0].name, "block.gif");
+    assert.equal(calls[0].type, "image/gif");
+    assert.deepEqual(calls[0].bytes, gif);
+  } finally {
+    restore();
+  }
+});
+
+test("uploadContentGif：接口报错或缺 url 时抛错（界面会显示原因）", async () => {
+  const wechatMp = require("../wechat-mp.cjs");
+  const calls = [];
+  const restore = await stubWechatFetch(calls, [
+    { errcode: 45001, errmsg: "media size out of limit" },
+    { media_id: "MID" },
+  ]);
+  try {
+    await assert.rejects(
+      () => wechatMp.uploadContentGif("tok", Buffer.from("gif"), "a.gif"),
+      /微信接口错误 45001：media size out of limit/,
+    );
+    await assert.rejects(
+      () => wechatMp.uploadContentGif("tok", Buffer.from("gif"), "a.gif"),
+      /动图上传未返回 url/,
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("uploadContentImage 仍走正文图片接口，uploadPermanentImage 仍取 media_id（特征测试）", async () => {
+  const wechatMp = require("../wechat-mp.cjs");
+  const calls = [];
+  const restore = await stubWechatFetch(calls, [
+    { media_id: "MID", url: "https://mmbiz.qpic.cn/x/0" },
+  ]);
+  try {
+    assert.equal(
+      await wechatMp.uploadContentImage("tok", Buffer.from("png"), "a.png"),
+      "https://mmbiz.qpic.cn/x/0",
+    );
+    assert.equal(
+      await wechatMp.uploadPermanentImage("tok", Buffer.from("jpg"), "a.jpg"),
+      "MID",
+    );
+    assert.match(
+      calls[0].url,
+      /^https:\/\/api\.weixin\.qq\.com\/cgi-bin\/media\/uploadimg\?access_token=tok$/,
+    );
+    assert.match(
+      calls[1].url,
+      /cgi-bin\/material\/add_material\?access_token=tok&type=image$/,
+    );
+    assert.deepEqual(
+      calls.map((c) => [c.name, c.type]),
+      [
+        ["a.png", "image/png"],
+        ["a.jpg", "image/jpeg"],
+      ],
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("loadWechatImageBuffer：动图原样返回并标记 gif，不压成 JPEG", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxgif-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // 1–10 MB 之间的动图：以前按 1 MB 上限压成 JPEG，现在原样
+  const big = path.join(dir, "big.gif");
+  fs.writeFileSync(big, Buffer.alloc(2 * 1024 * 1024, 0x47));
+  const r = Wechat.loadWechatImageBuffer(core({}), big);
+  assert.equal(r.gif, true);
+  assert.equal(r.name, "big.gif");
+  assert.equal(r.buf.length, 2 * 1024 * 1024);
+  assert.equal(r.filePath, big);
+  // 粘贴进来的动图（data URL）
+  const pasted =
+    "data:image/gif;base64," + Buffer.from("GIF89a-body").toString("base64");
+  const p = Wechat.loadWechatImageBuffer(core({}), pasted);
+  assert.equal(p.gif, true);
+  assert.equal(p.name, "block.gif");
+  // 普通图片不带 gif 标记
+  const png = "data:image/png;base64," + Buffer.from("hi").toString("base64");
+  assert.equal(Wechat.loadWechatImageBuffer(core({}), png).gif, undefined);
+});
+
+test("loadWechatImageBuffer：超过 10 MB 的动图直接报错，不压成静态图", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxgif-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { GIF_MAX_BYTES } = require("../vault.cjs");
+  const over = path.join(dir, "over.gif");
+  fs.writeFileSync(over, Buffer.alloc(GIF_MAX_BYTES + 1));
+  assert.throws(
+    () => Wechat.loadWechatImageBuffer(core({}), over),
+    /正文里的动图超过 10 MB，请压缩后重新插入/,
+  );
+  const pasted =
+    "data:image/gif;base64," +
+    Buffer.alloc(GIF_MAX_BYTES + 1).toString("base64");
+  assert.throws(
+    () => Wechat.loadWechatImageBuffer(core({}), pasted),
+    /正文里的动图超过 10 MB，请压缩后重新插入/,
+  );
+});
+
+/** 推送用的替身：盖掉所有联网函数，记下调用了哪个接口 */
+function stubPush(dir) {
+  const wechatMp = require("../wechat-mp.cjs");
+  const orig = Object.fromEntries(
+    Object.keys(wechatMp).map((k) => [k, wechatMp[k]]),
+  );
+  const calls = { token: 0, gif: [], image: [], draft: null };
+  const coverPath = path.join(dir, "cover.png");
+  fs.writeFileSync(coverPath, Buffer.from("cover"));
+  wechatMp.getAccessToken = async () => {
+    calls.token++;
+    return "tok";
+  };
+  wechatMp.uploadContentGif = async (_t, buf, name) => {
+    calls.gif.push([Buffer.from(buf).toString(), name]);
+    return `https://mmbiz.qpic.cn/gif/${calls.gif.length}`;
+  };
+  wechatMp.uploadContentImage = async (_t, buf, name) => {
+    calls.image.push([Buffer.from(buf).toString(), name]);
+    return `https://mmbiz.qpic.cn/img/${calls.image.length}`;
+  };
+  wechatMp.uploadPermanentImage = async () => "thumb";
+  wechatMp.readImageForUpload = () => ({
+    buf: Buffer.from("cover"),
+    name: "cover.png",
+  });
+  wechatMp.addDraft = async (_t, article) => {
+    calls.draft = article;
+    return "mid";
+  };
+  return {
+    calls,
+    core: Object.assign(
+      core({ wechat: { appId: "wx", appSecret: "sec", coverPath } }),
+      { vaultAsset: (id) => path.join(dir, decodeURIComponent(id)) },
+    ),
+    restore: () => {
+      for (const [k, v] of Object.entries(orig)) wechatMp[k] = v;
+    },
+  };
+}
+
+test("pushWechatDraft：动图走永久素材接口并计入 gifCount，其他图仍走正文图片接口", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  try {
+    fs.writeFileSync(path.join(dir, "one.gif"), Buffer.from("GIF-ONE"));
+    const png = "data:image/png;base64," + Buffer.from("PNG").toString("base64");
+    const html = `<p><img src="inkasset://vault/one.gif"><img src="${png}"></p>`;
+    const result = await Wechat.pushWechatDraft(s.core, { title: "t", html });
+    assert.deepEqual(s.calls.gif, [["GIF-ONE", "one.gif"]]);
+    assert.deepEqual(s.calls.image, [["PNG", "block.png"]]);
+    assert.equal(result.imageCount, 2);
+    assert.equal(result.gifCount, 1);
+    assert.equal(
+      s.calls.draft.content,
+      '<p><img src="https://mmbiz.qpic.cn/gif/1"><img src="https://mmbiz.qpic.cn/img/1"></p>',
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：遇到超过 10 MB 的动图时整次推送失败，不上传、不建草稿", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { GIF_MAX_BYTES } = require("../vault.cjs");
+  const s = stubPush(dir);
+  try {
+    fs.writeFileSync(path.join(dir, "ok.gif"), Buffer.from("GIF-OK"));
+    fs.writeFileSync(path.join(dir, "over.gif"), Buffer.alloc(GIF_MAX_BYTES + 1));
+    const html =
+      '<p><img src="inkasset://vault/ok.gif"><img src="inkasset://vault/over.gif"></p>';
+    await assert.rejects(
+      () => Wechat.pushWechatDraft(s.core, { title: "t", html }),
+      /正文里的动图超过 10 MB，请压缩后重新插入/,
+    );
+    assert.deepEqual(s.calls.gif, [], "先读完所有图片，超限就不开始上传");
+    assert.deepEqual(s.calls.image, []);
+    assert.equal(s.calls.token, 0, "连取访问凭证的请求都不发");
+    assert.equal(s.calls.draft, null);
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：动图上传失败时退回静态图，推送照常完成并计入 gifFailed", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  const wechatMp = require("../wechat-mp.cjs");
+  const logged = [];
+  const prevError = console.error;
+  console.error = (...xs) => logged.push(xs.map(String).join(" "));
+  try {
+    wechatMp.uploadContentGif = async () => {
+      throw Error("微信接口错误 45001：media size out of limit");
+    };
+    fs.writeFileSync(path.join(dir, "one.gif"), Buffer.from("GIF-ONE"));
+    const png = "data:image/png;base64," + Buffer.from("PNG").toString("base64");
+    const html = `<p><img src="inkasset://vault/one.gif"><img src="${png}"></p>`;
+    const result = await Wechat.pushWechatDraft(s.core, { title: "t", html });
+    // 这张动图不到 1 MB：退回后原样走正文图片接口，和 0.3.3 的做法相同
+    assert.deepEqual(s.calls.image, [
+      ["GIF-ONE", "one.gif"],
+      ["PNG", "block.png"],
+    ]);
+    assert.equal(result.imageCount, 2);
+    assert.equal(result.gifCount, 0);
+    assert.equal(result.gifFailed, 1);
+    assert.ok(s.calls.draft, "草稿照常创建");
+    assert.ok(logged.some((line) => /45001/.test(line)), "原因写进日志");
+  } finally {
+    console.error = prevError;
+    s.restore();
+  }
+});

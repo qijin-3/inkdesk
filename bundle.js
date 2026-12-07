@@ -33,6 +33,24 @@ var require_calendar = __commonJS({
       const key = m.slice(1).join("-"), d = /* @__PURE__ */ new Date(key + "T00:00:00Z");
       return Number.isFinite(+d) && d.toISOString().slice(0, 10) === key ? key : null;
     }
+    function localDate2(d = /* @__PURE__ */ new Date()) {
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    }
+    function addDays(date, n) {
+      const [y, m, d] = date.split("-").map(Number);
+      return localDate2(new Date(y, m - 1, d + n));
+    }
+    function exactDate(value) {
+      return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? validDate2(value) : null;
+    }
+    var WEEKDAYS3 = ["\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u65E5"];
+    function weekdayIndex2(date) {
+      const [y, m, d] = date.split("-").map(Number);
+      return (new Date(y, m - 1, d).getDay() + 6) % 7;
+    }
+    function monthDay3(date) {
+      return Number(date.slice(5, 7)) + "\u6708" + Number(date.slice(8, 10)) + "\u65E5";
+    }
     function publishSummary2(rows, today) {
       const dates = rows.map((r) => validDate2(r["\u65E5\u671F"])).filter((d) => d && d <= today).sort();
       if (!dates.length) return null;
@@ -81,7 +99,159 @@ var require_calendar = __commonJS({
         future
       };
     }
-    module.exports = { calendar: calendar2, validDate: validDate2, publishSummary: publishSummary2 };
+    function monthEvents2(st, { scope, year, month, today }) {
+      const inScope = (id) => scope === "all" || id === scope;
+      const prefix = year + "-" + String(month).padStart(2, "0") + "-";
+      const byDate = /* @__PURE__ */ new Map();
+      const add = (date, item) => {
+        if (!byDate.has(date)) byDate.set(date, []);
+        byDate.get(date).push(item);
+      };
+      let published = 0, planned = 0, undated = 0;
+      const unscheduled = [];
+      for (const r of st.metrics || []) {
+        if (!inScope(r["\u8D26\u53F7"])) continue;
+        const date = validDate2(r["\u65E5\u671F"]);
+        if (!date) {
+          undated++;
+          continue;
+        }
+        if (date > today || !date.startsWith(prefix)) continue;
+        published++;
+        add(date, {
+          kind: "published",
+          path: r.path,
+          title: r["\u6807\u9898"],
+          account: r["\u8D26\u53F7"],
+          date
+        });
+      }
+      for (const d of st.documents || []) {
+        if (!inScope(d.account) || d.status === "final" || d.status === "archive")
+          continue;
+        const date = d.publishAt ? exactDate(d.publishAt) : null;
+        if (!date) {
+          unscheduled.push({ id: d.id, title: d.title, account: d.account });
+          continue;
+        }
+        if (!date.startsWith(prefix)) continue;
+        planned++;
+        add(date, {
+          kind: "planned",
+          id: d.id,
+          title: d.title,
+          account: d.account,
+          date,
+          overdue: date < today
+        });
+      }
+      const rank = (it) => it.kind === "published" ? 2 : it.overdue ? 0 : 1;
+      for (const items of byDate.values()) items.sort((a, b) => rank(a) - rank(b));
+      const days = [];
+      for (let i = 1; i <= new Date(year, month, 0).getDate(); i++) {
+        const date = prefix + String(i).padStart(2, "0");
+        days.push({
+          date,
+          day: i,
+          weekday: weekdayIndex2(date),
+          today: date === today,
+          items: byDate.get(date) || []
+        });
+      }
+      return {
+        year,
+        month,
+        offset: weekdayIndex2(prefix + "01"),
+        days,
+        unscheduled,
+        published,
+        planned,
+        undated
+      };
+    }
+    function overviewModel2(st, { today }) {
+      const dayMs = 864e5;
+      const gap = (a, b) => Math.round(
+        (Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / dayMs
+      );
+      const accounts = (st.accounts || []).map((a) => {
+        let drafts = 0, unscheduled = 0, upcoming2 = 0, monthPublished = 0, last = null;
+        for (const d of st.documents || []) {
+          if (d.account !== a.id || d.status === "final" || d.status === "archive")
+            continue;
+          drafts++;
+          const date = d.publishAt ? exactDate(d.publishAt) : null;
+          if (!date) unscheduled++;
+          else if (date >= today && date <= addDays(today, 6)) upcoming2++;
+        }
+        for (const r of st.metrics || []) {
+          if (r["\u8D26\u53F7"] !== a.id) continue;
+          const date = validDate2(r["\u65E5\u671F"]);
+          if (!date || date > today) continue;
+          if (date.startsWith(today.slice(0, 7))) monthPublished++;
+          if (!last || date > last) last = date;
+        }
+        const days = last ? gap(today, last) : null;
+        return {
+          id: a.id,
+          label: a.label,
+          avatar: a.avatar || "",
+          mode: a.mode,
+          drafts,
+          unscheduled,
+          upcoming: upcoming2,
+          monthPublished,
+          lastPublished: days === null ? null : days === 0 ? "\u4ECA\u5929" : days === 1 ? "\u6628\u5929" : days + " \u5929\u524D"
+        };
+      });
+      const horizon = addDays(today, 13);
+      const upcoming = [];
+      for (const d of st.documents || []) {
+        if (d.status === "final" || d.status === "archive") continue;
+        const date = d.publishAt ? exactDate(d.publishAt) : null;
+        if (!date || date > horizon) continue;
+        upcoming.push({
+          id: d.id,
+          title: d.title,
+          account: d.account,
+          date,
+          overdue: date < today
+        });
+      }
+      upcoming.sort(
+        (x, y) => (x.overdue ? 0 : 1) - (y.overdue ? 0 : 1) || x.date.localeCompare(y.date)
+      );
+      const recent = [];
+      for (const r of st.metrics || []) {
+        const date = validDate2(r["\u65E5\u671F"]);
+        if (!date || date > today) continue;
+        recent.push({ path: r.path, title: r["\u6807\u9898"], account: r["\u8D26\u53F7"], date });
+      }
+      recent.sort((x, y) => y.date.localeCompare(x.date));
+      return { accounts, upcoming, recent: recent.slice(0, 9) };
+    }
+    function publishDefaults(doc3, groups, today) {
+      const planned = doc3?.publishAt ? exactDate(doc3.publishAt) : null;
+      const group = typeof doc3?.group === "string" ? doc3.group.trim() : "";
+      return {
+        defaultDate: planned && planned <= today ? planned : today,
+        syncGroup: group && groups?.[group]?.backupPath ? group : null
+      };
+    }
+    module.exports = {
+      calendar: calendar2,
+      validDate: validDate2,
+      publishSummary: publishSummary2,
+      localDate: localDate2,
+      addDays,
+      exactDate,
+      WEEKDAYS: WEEKDAYS3,
+      weekdayIndex: weekdayIndex2,
+      monthDay: monthDay3,
+      monthEvents: monthEvents2,
+      overviewModel: overviewModel2,
+      publishDefaults
+    };
   }
 });
 
@@ -158,11 +328,28 @@ var toastTimer = 0;
 function toast(t, opts) {
   const el = $("#toast");
   if (!el) return;
-  el.textContent = t;
-  el.classList.add("show");
   clearTimeout(toastTimer);
-  if (opts?.sticky) return;
+  el.replaceChildren(document.createTextNode(t));
+  const action = opts?.action;
+  el.classList.toggle("has-action", !!action);
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = action.label;
+    b.onclick = () => {
+      hideToast();
+      action.run();
+    };
+    el.append(b);
+  }
+  el.classList.add("show");
+  if (opts?.sticky || action) return;
   toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+}
+function toastError(e, fallback, opts) {
+  const reason = userReason(e);
+  if (!reason && e) console.error(e);
+  toast(fallback + reason, opts);
 }
 function hideToast() {
   clearTimeout(toastTimer);
@@ -177,6 +364,17 @@ function assetUrl(src) {
   if (src.startsWith("inkasset://local/"))
     return "/api/asset/local/" + src.slice("inkasset://local/".length);
   return src;
+}
+var IPC_ERROR_PREFIX = /^Error invoking remote method '[^']*': (?:\w*Error: )?/;
+function userReason(e) {
+  let msg = String((typeof e === "string" ? e : e?.message) || "").trim();
+  msg = msg.replace(IPC_ERROR_PREFIX, "").trim();
+  return /^[\u4e00-\u9fff]/.test(msg) ? "\uFF1A" + msg : "";
+}
+function fmtCount(n) {
+  if (n == null || n === "") return "";
+  const v = Number(n);
+  return Number.isFinite(v) ? v.toLocaleString("en-US") : String(n);
 }
 
 // ui/tool-block.js
@@ -215,6 +413,14 @@ var Bold = [
   ["path", { d: "M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8" }]
 ];
 
+// node_modules/lucide/dist/esm/icons/calendar.mjs
+var Calendar = [
+  ["path", { d: "M8 2v3" }],
+  ["path", { d: "M16 2v3" }],
+  ["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }],
+  ["path", { d: "M3 9h18" }]
+];
+
 // node_modules/lucide/dist/esm/icons/chevron-down.mjs
 var ChevronDown = [["path", { d: "m6 9 6 6 6-6" }]];
 
@@ -229,6 +435,13 @@ var CircleUser = [
   ["circle", { cx: "12", cy: "12", r: "10" }],
   ["circle", { cx: "12", cy: "10", r: "3" }],
   ["path", { d: "M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662" }]
+];
+
+// node_modules/lucide/dist/esm/icons/columns-3.mjs
+var Columns3 = [
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+  ["path", { d: "M9 3v18" }],
+  ["path", { d: "M15 3v18" }]
 ];
 
 // node_modules/lucide/dist/esm/icons/copy.mjs
@@ -334,14 +547,6 @@ var ImagePlus = [
   ["path", { d: "M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5" }],
   ["path", { d: "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" }],
   ["circle", { cx: "9", cy: "9", r: "2" }]
-];
-
-// node_modules/lucide/dist/esm/icons/images.mjs
-var Images = [
-  ["path", { d: "m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16" }],
-  ["path", { d: "M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2" }],
-  ["circle", { cx: "13", cy: "7", r: "1", fill: "currentColor" }],
-  ["rect", { x: "8", y: "2", width: "14", height: "14", rx: "2" }]
 ];
 
 // node_modules/lucide/dist/esm/icons/italic.mjs
@@ -612,10 +817,11 @@ function icon(node, opts = {}) {
 var I = {
   settings: (o) => icon(Settings, o),
   dashboard: (o) => icon(LayoutDashboard, o),
+  overview: (o) => icon(Columns3, o),
+  calendar: (o) => icon(Calendar, o),
   sparkles: (o) => icon(Sparkles, o),
   lightbulb: (o) => icon(Lightbulb, o),
   library: (o) => icon(Library, o),
-  gallery: (o) => icon(Images, o),
   user: (o) => icon(CircleUser, o),
   plus: (o) => icon(Plus, o),
   image: (o) => icon(ImagePlus, o),
@@ -27962,168 +28168,38 @@ function canConvert(input) {
 }
 
 // renderer.js
-var import_calendar = __toESM(require_calendar());
+var import_calendar5 = __toESM(require_calendar());
 
-// ui/dialog.js
-function promptText(title, opts = {}) {
-  return new Promise((resolve) => {
-    $("#text-prompt-modal")?.remove();
-    const m = document.createElement("div");
-    m.id = "text-prompt-modal";
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog" style="width:min(420px,92vw)"><h2>${esc2(title)}</h2><input id="text-prompt-input" type="text" value="${esc2(opts.value || "")}" placeholder="${esc2(opts.placeholder || "")}" autocomplete="off"><div class="row"><button type="button" id="text-prompt-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="text-prompt-ok">${esc2(opts.okLabel || "\u786E\u5B9A")}</button></div></div>`;
-    document.body.append(m);
-    const input = $("#text-prompt-input");
-    const done = (value) => {
-      m.remove();
-      resolve(value);
-    };
-    $("#text-prompt-cancel").onclick = () => done(null);
-    m.addEventListener("click", (e) => {
-      if (e.target === m) done(null);
-    });
-    const submit = () => {
-      const v = input.value.trim();
-      done(v || null);
-    };
-    $("#text-prompt-ok").onclick = submit;
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submit();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-    requestAnimationFrame(() => {
-      input.focus();
-      input.select();
-    });
-  });
-}
-function askCreateAccount() {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u65B0\u5EFA\u8D26\u53F7</h2><label class="account-create-field">\u8D26\u53F7\u540D\u79F0<input id="ask-account-name" type="text" value="" placeholder="\u4F8B\u5982\uFF1A\u91D1\u5947_AI" autocomplete="off"></label><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-account-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-account-ok">\u521B\u5EFA</button></div></div>`;
-    document.body.append(m);
-    const input = $("#ask-account-name");
-    input?.focus();
-    const syncCards = () => {
-      m.querySelectorAll(".account-mode-card").forEach((card) => {
-        const on = card.querySelector("input")?.checked;
-        card.classList.toggle("is-selected", !!on);
-      });
-    };
-    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
-      r.addEventListener("change", syncCards);
-    });
-    const done = (v) => {
-      m.remove();
-      resolve(v);
-    };
-    $("#ask-account-cancel").onclick = () => done(null);
-    const submit = () => {
-      const name = input.value.trim();
-      if (!name) return;
-      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
-      done({ name, mode });
-    };
-    $("#ask-account-ok").onclick = submit;
-    input?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submit();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-  });
-}
-function askAccountMode() {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u9009\u62E9\u8D26\u53F7\u6A21\u5F0F</h2><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-mode-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-mode-ok">\u7EE7\u7EED</button></div></div>`;
-    document.body.append(m);
-    const syncCards = () => {
-      m.querySelectorAll(".account-mode-card").forEach((card) => {
-        const on = card.querySelector("input")?.checked;
-        card.classList.toggle("is-selected", !!on);
-      });
-    };
-    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
-      r.addEventListener("change", syncCards);
-    });
-    const done = (v) => {
-      m.remove();
-      resolve(v);
-    };
-    $("#ask-mode-cancel").onclick = () => done(null);
-    $("#ask-mode-ok").onclick = () => {
-      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
-      done(mode);
-    };
-    m.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-  });
-}
-function askConfirm(title, message) {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog"><h2>${esc2(title)}</h2><p>${esc2(message)}</p><div class="row"><button type="button" id="ask-confirm-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-confirm-ok">\u786E\u5B9A</button></div></div>`;
-    document.body.append(m);
-    $("#ask-confirm-cancel").onclick = () => {
-      m.remove();
-      resolve(false);
-    };
-    $("#ask-confirm-ok").onclick = () => {
-      m.remove();
-      resolve(true);
-    };
-  });
-}
-
-// ui/popover.js
-function showContextMenu(x, y, items) {
-  $("#context-menu")?.remove();
-  const menu = document.createElement("div");
-  menu.id = "context-menu";
-  menu.className = "context-menu";
-  menu.style.left = Math.min(x, window.innerWidth - 180) + "px";
-  menu.style.top = Math.min(y, window.innerHeight - 80) + "px";
-  menu.innerHTML = items.map(
-    (it, i) => `<button type="button" data-ctx="${i}" class="${it.danger ? "danger" : ""}">${esc2(it.label)}</button>`
-  ).join("");
-  document.body.append(menu);
-  const close2 = () => {
-    menu.remove();
-    window.removeEventListener("click", close2);
-    window.removeEventListener("contextmenu", close2);
-    window.removeEventListener("scroll", close2, true);
+// ui/heatmap.js
+var import_calendar2 = __toESM(require_calendar());
+function heatmapHtml(rows, { year, today }) {
+  const years = [
+    .../* @__PURE__ */ new Set([
+      +today.slice(0, 4),
+      ...rows.map((r) => (0, import_calendar2.validDate)(r["\u65E5\u671F"])).filter(Boolean).map((d) => +d.slice(0, 4))
+    ])
+  ].sort((a, b) => b - a);
+  const c = (0, import_calendar2.calendar)(rows, year, today);
+  const heatTip = (d) => {
+    const head = `${d.date}${d.date === today ? " \xB7 \u4ECA\u5929" : ""} \xB7 ${fmtCount(d.count)} \u7BC7${d.future ? "\uFF08\u672A\u6765\u65E5\u671F\uFF09" : ""}`;
+    return d.titles.length ? head + "\n" + d.titles.join("\n") : head;
   };
-  [...menu.querySelectorAll("[data-ctx]")].forEach((b) => {
-    b.onclick = (e) => {
-      e.stopPropagation();
-      const item = items[+b.dataset.ctx];
-      close2();
-      item?.run();
-    };
-  });
-  setTimeout(() => {
-    window.addEventListener("click", close2);
-    window.addEventListener("contextmenu", close2);
-    window.addEventListener("scroll", close2, true);
-  }, 0);
+  const summary = (0, import_calendar2.publishSummary)(rows, today);
+  const summaryText = summary ? `\u60A8\u5DF2\u5199\u4F5C ${fmtCount(summary.writingDays)} \u5929\uFF0C\u5171\u53D1\u5E03 ${fmtCount(summary.published)} \u7BC7\uFF0C\u5E73\u5747 ${fmtCount(summary.avgDays)} \u5929\u53D1\u5E03\u4E00\u7BC7\uFF0C\u4E0A\u4E00\u6B21\u66F4\u65B0\u662F\u5728 ${fmtCount(summary.daysSinceLast)} \u5929\u524D` : "\u6682\u65E0\u6709\u6548\u53D1\u5E03\u8BB0\u5F55";
+  return `<div class="row"><h3>\u53D1\u5E03\u70ED\u529B\u56FE</h3><select id="heatmap-year" aria-label="\u70ED\u529B\u56FE\u5E74\u4EFD">${years.map((y) => `<option ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select></div><p>${summaryText}</p><div class="heatmap-scroll"><div class="heatmap-grid" role="group" aria-label="\u6BCF\u65E5\u53D1\u5E03\u6570\u91CF">${"<span></span>".repeat(c.offset)}${c.days.map((d) => `<button class="heatmap-day level-${Math.min(d.count, 4)} ${d.future ? "future" : ""} ${d.date === today ? "is-today" : ""}" ${d.date === today ? 'aria-current="date"' : ""} data-heat-date="${d.date}" title="${esc2(heatTip(d))}" aria-label="${esc2(heatTip(d).replace(/\n/g, "\uFF0C"))}"></button>`).join("")}</div></div>`;
+}
+
+// ui/topics-view.js
+function topicsShellHtml(hasAccount) {
+  return hasAccount ? `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7075\u611F\u5E93</h1></div></header><section class="dashboard topic-dashboard"><div class="topic-composer"><textarea id="topic-input" rows="5" placeholder="\u8BB0\u4E0B\u7075\u611F\u2026 \u652F\u6301 Markdown"></textarea><div class="topic-composer-bar"><span class="muted">Markdown \xB7 \u2318/Ctrl + Enter \u4FDD\u5B58</span><button type="button" id="topic-save" class="primary">\u8BB0\u4E0B</button></div></div><div class="topic-grid" id="topic-grid"><p class="muted">\u52A0\u8F7D\u4E2D\u2026</p></div></section>` : `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7075\u611F\u5E93</h1></div></header><section class="dashboard"><div class="empty-state"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8BF7\u5148\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></div></section>`;
+}
+function topicCardsHtml(list2) {
+  return list2.map((t) => {
+    const when = t.updated ? new Date(t.updated).toLocaleString("zh-CN") : "";
+    const md = typeof t.body === "string" ? t.body : "";
+    const plain = md.replace(/\r\n/g, "\n").replace(/^#{1,6}\s+/gm, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^>\s?/gm, "").replace(/^[-*+]\s+/gm, "\u2022 ").trim();
+    return `<div class="result-card topic-card" data-topic="${esc2(t.path)}"><div class="topic-card-head"><time datetime="${esc2(t.updated || "")}">${esc2(when)}</time><div class="topic-card-actions"><button type="button" class="ghost icon-btn" data-write-topic="${esc2(t.path)}" title="\u5199\u6210\u6587\u7AE0" aria-label="\u5199\u6210\u6587\u7AE0">${I.pen({ size: 15 })}</button><button type="button" class="ghost icon-btn danger" data-delete-topic="${esc2(t.path)}" title="\u5220\u9664\u7075\u611F" aria-label="\u5220\u9664\u7075\u611F">${I.trash({ size: 15 })}</button></div></div><div class="topic-card-body" data-open-topic="${esc2(t.path)}" role="button" tabindex="0">${plain ? esc2(plain) : '<span class="muted">\uFF08\u7A7A\uFF09</span>'}</div></div>`;
+  }).join("") || '<div class="empty-state topic-empty"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8FD8\u6CA1\u6709\u7075\u611F\uFF0C\u5728\u4E0A\u65B9\u5199\u4E00\u6761\u5427</p></div>';
 }
 
 // ui/groups.js
@@ -28176,8 +28252,716 @@ function groupOptionsHtml(st, selected, opts = {}) {
   ).join("")}`;
 }
 
+// ui/metrics.js
+function formatDelta(n) {
+  if (n == null || n === 0 || !Number.isFinite(Number(n))) return "";
+  const v = Number(n);
+  return (v > 0 ? "+" : "") + v.toLocaleString();
+}
+
+// ui/accounts.js
+function normalizeAccountMode(mode) {
+  const m = String(mode || "").trim().toLowerCase();
+  return m === "x" ? "x" : "xhs";
+}
+function accountModeLabel(mode) {
+  return normalizeAccountMode(mode) === "x" ? "X" : "\u5C0F\u7EA2\u4E66";
+}
+function accountModeOf(list2, id) {
+  const acc = (list2 || []).find((a) => a.id === id);
+  return normalizeAccountMode(acc?.mode);
+}
+function sameAccount(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const key = (id) => {
+    if (id === "AI" || id.endsWith("_AI")) return "AI";
+    if (id === "Dev" || id.endsWith("_Dev")) return "Dev";
+    return id;
+  };
+  return key(a) === key(b);
+}
+function accountInitial(label) {
+  const s = String(label || "?").trim();
+  return Array.from(s)[0] || "?";
+}
+function accountLabelOf(list2, id) {
+  return (list2 || []).find((a) => a.id === id)?.label || String(id || "").replace(/_/g, " ");
+}
+function accountAvatarHtml(a, extraClass = "") {
+  if (a.avatar) {
+    const src = assetUrl("inkasset://vault/" + encodeURIComponent(a.avatar));
+    return `<img class="account-avatar-img ${extraClass}" src="${esc2(src)}" alt="" draggable="false">`;
+  }
+  return `<span class="account-avatar-fallback ${extraClass}" aria-hidden="true">${esc2(accountInitial(a.label))}</span>`;
+}
+
+// ui/dashboard-view.js
+function dashboardModel(st, { account: account2, sort, selected, xMode }) {
+  const rows = st.metrics.filter((r) => sameAccount(r["\u8D26\u53F7"], account2));
+  const deltas = st.metricDeltas?.[account2] || null;
+  const sum = (k) => rows.some((r) => r[k] !== null) ? fmtCount(rows.reduce((s, r) => s + (r[k] || 0), 0)) : "\u2014";
+  const deltaMark = (key) => {
+    const text = formatDelta(deltas?.[key]);
+    if (!text) return "";
+    const cls = Number(deltas[key]) > 0 ? "up" : "down";
+    return `<em class="delta ${cls}">${text}</em>`;
+  };
+  const cellDelta = (path, key) => {
+    const text = formatDelta(deltas?.articles?.[path]?.[key]);
+    if (!text) return "";
+    const cls = Number(deltas.articles[path][key]) > 0 ? "up" : "down";
+    return ` <em class="delta ${cls}">${text}</em>`;
+  };
+  const sortKeys = xMode ? [
+    ["\u66DD\u5149", "\u6309\u66DD\u5149"],
+    ["\u70B9\u8D5E", "\u6309\u70B9\u8D5E"],
+    ["\u56DE\u590D", "\u6309\u56DE\u590D"],
+    ["\u8F6C\u53D1", "\u6309\u8F6C\u53D1"],
+    ["\u65E5\u671F", "\u6309\u65E5\u671F"]
+  ] : [
+    ["\u9605\u8BFB", "\u6309\u9605\u8BFB\u91CF"],
+    ["\u6536\u85CF", "\u6309\u6536\u85CF"],
+    ["\u70B9\u8D5E", "\u6309\u70B9\u8D5E"],
+    ["\u6DA8\u7C89", "\u6309\u6DA8\u7C89"],
+    ["\u65E5\u671F", "\u6309\u65E5\u671F"]
+  ];
+  const allowedSort = new Set(sortKeys.map(([k]) => k));
+  let metricsSort2 = sort;
+  if (!allowedSort.has(metricsSort2)) metricsSort2 = xMode ? "\u66DD\u5149" : "\u9605\u8BFB";
+  const sorted = [...rows].sort((a, b) => {
+    if (metricsSort2 === "\u65E5\u671F")
+      return String(b["\u65E5\u671F"] || "").localeCompare(String(a["\u65E5\u671F"] || ""));
+    return (b[metricsSort2] || 0) - (a[metricsSort2] || 0);
+  });
+  const validPaths = new Set(sorted.map((r) => r.path));
+  selected = new Set([...selected].filter((p) => validPaths.has(p)));
+  const selectedCount = selected.size;
+  const allSelected = sorted.length > 0 && selectedCount === sorted.length;
+  const statCards = xMode ? [
+    ["\u7C89\u4E1D\u91CF", "\u7C89\u4E1D\u91CF"],
+    ["\u66DD\u5149", "\u603B\u66DD\u5149"],
+    ["\u4E92\u52A8", "\u603B\u4E92\u52A8"],
+    ["\u70B9\u8D5E", "\u603B\u70B9\u8D5E"],
+    ["\u56DE\u590D", "\u603B\u56DE\u590D"],
+    ["\u8F6C\u53D1", "\u603B\u8F6C\u53D1"],
+    ["\u6587\u7AE0", "\u603B\u5E16\u5B50\u6570\u91CF"]
+  ] : [
+    ["\u7C89\u4E1D\u91CF", "\u7C89\u4E1D\u91CF"],
+    ["\u9605\u8BFB", "\u603B\u9605\u8BFB"],
+    ["\u70B9\u8D5E", "\u603B\u70B9\u8D5E"],
+    ["\u6536\u85CF", "\u603B\u6536\u85CF"],
+    ["\u8BC4\u8BBA", "\u603B\u8BC4\u8BBA"],
+    ["\u6DA8\u7C89", "\u6587\u7AE0\u6DA8\u7C89\u5408\u8BA1"],
+    ["\u6587\u7AE0", "\u603B\u6587\u7AE0\u6570\u91CF"]
+  ];
+  const tableHead = xMode ? "<th>\u5E16\u6587</th><th>\u5206\u7EC4</th><th>\u65E5\u671F</th><th>\u66DD\u5149</th><th>\u70B9\u8D5E</th><th>\u56DE\u590D</th><th>\u8F6C\u53D1</th>" : "<th>\u6587\u7AE0</th><th>\u5206\u7EC4</th><th>\u65E5\u671F</th><th>\u9605\u8BFB</th><th>\u70B9\u8D5E</th><th>\u6536\u85CF</th><th>\u6DA8\u7C89</th>";
+  const tableRow = (r) => {
+    const on = selected.has(r.path);
+    const g = typeof r["\u5206\u7EC4"] === "string" && r["\u5206\u7EC4"].trim() ? r["\u5206\u7EC4"].trim() : "";
+    const cells = xMode ? `<td>${fmtCount(r["\u66DD\u5149"] ?? "\u2014")}${cellDelta(r.path, "\u66DD\u5149")}</td><td>${fmtCount(r["\u70B9\u8D5E"] ?? "\u2014")}${cellDelta(r.path, "\u70B9\u8D5E")}</td><td>${fmtCount(r["\u56DE\u590D"] ?? "\u2014")}${cellDelta(r.path, "\u56DE\u590D")}</td><td>${fmtCount(r["\u8F6C\u53D1"] ?? "\u2014")}${cellDelta(r.path, "\u8F6C\u53D1")}</td>` : `<td>${fmtCount(r["\u9605\u8BFB"] ?? "\u2014")}${cellDelta(r.path, "\u9605\u8BFB")}</td><td>${fmtCount(r["\u70B9\u8D5E"] ?? "\u2014")}${cellDelta(r.path, "\u70B9\u8D5E")}</td><td>${fmtCount(r["\u6536\u85CF"] ?? "\u2014")}${cellDelta(r.path, "\u6536\u85CF")}</td><td>${fmtCount(r["\u6DA8\u7C89"] ?? "\u2014")}${cellDelta(r.path, "\u6DA8\u7C89")}</td>`;
+    return `<tr class="${on ? "is-selected" : ""}"><td class="published-check"><input type="checkbox" data-select-published="${esc2(r.path)}" aria-label="\u9009\u62E9 ${esc2(r["\u6807\u9898"])}" ${on ? "checked" : ""}></td><td><button type="button" class="title-preview" data-published="${esc2(r.path)}">${esc2(r["\u6807\u9898"])}</button></td><td class="published-group">${g ? groupChipHtml(g) : "\u2014"}</td><td>${esc2(r["\u65E5\u671F"])}</td>${cells}</tr>`;
+  };
+  const emptyHint = xMode ? '<div class="empty-data">\u8FD8\u6CA1\u6709\u6570\u636E\u3002<p>\u5E16\u5B50\u53D1\u5E03\u540E\uFF0C\u5BFC\u5165 X Analytics CSV \u6216\u5728 YAML \u4E2D\u586B\u5199\u66DD\u5149/\u4E92\u52A8\u7B49\u5B57\u6BB5\u5373\u53EF\u67E5\u770B\u3002</p></div>' : '<div class="empty-data">\u8FD8\u6CA1\u6709\u6570\u636E\u3002<p>\u6587\u7AE0\u53D1\u5E03\u540E\uFF0C\u5728 YAML \u4E2D\u586B\u5199\u5E73\u53F0\u6570\u636E\u5373\u53EF\u67E5\u770B\u3002</p></div>';
+  const html2 = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BA9\u6BCF\u4E00\u6B21\u8868\u8FBE\uFF0C\u90FD\u6709\u56DE\u54CD\u3002</h1></div><div class="header-actions"><button type="button" id="refresh-dashboard" class="ghost icon-btn" title="\u4ECE\u78C1\u76D8\u540C\u6B65\u672C\u5730\u6570\u636E" aria-label="\u5237\u65B0">${I.refresh({ size: 18 })}</button><button id="import-notes" class="primary">\u66F4\u65B0\u6570\u636E</button></div></header><section class="dashboard"><div class="stats">${statCards.map(
+    ([k, l]) => `<div><small>${l}</small><strong title="${k === "\u6DA8\u7C89" ? "\u6C47\u603B\u6587\u7AE0 YAML \u7684\u6DA8\u7C89\u5B57\u6BB5\uFF0C\u4E0D\u662F\u8D26\u53F7\u51C0\u589E\u7C89\u4E1D\uFF0C\u4E5F\u4E0D\u662F\u5DE5\u4F5C\u53F0\u4F30\u7B97" : k === "\u7C89\u4E1D\u91CF" ? "\u5BFC\u5165\u6570\u636E\u65F6\u586B\u5199\u7684\u5F53\u524D\u7C89\u4E1D\u91CF" : ""}">${k === "\u6587\u7AE0" ? fmtCount(rows.length) : k === "\u7C89\u4E1D\u91CF" ? st.followers?.[account2] != null ? fmtCount(st.followers[account2]) : "\u2014" : sum(k)}${deltaMark(k)}</strong></div>`
+  ).join(
+    ""
+  )}</div><div id="publishing-calendar" class="dashboard-card"></div><div class="dashboard-card"><div class="row performance-head"><h3>\u5DF2\u53D1\u5E03</h3><div id="published-bulk" class="published-bulk" ${selectedCount ? "" : "hidden"}><span class="published-bulk-count">\u5DF2\u9009 ${selectedCount}</span><button type="button" id="bulk-group">${I.tags()} \u8BBE\u7F6E\u5206\u7EC4</button><button type="button" id="bulk-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="bulk-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button type="button" class="ghost" id="bulk-clear">\u53D6\u6D88\u9009\u62E9</button></div><select id="metrics-sort" aria-label="\u6587\u7AE0\u6392\u5E8F\u65B9\u5F0F">${sortKeys.map(([k, l]) => `<option value="${k}" ${metricsSort2 === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>${rows.length ? `<table class="published-table"><thead><tr><th class="published-check"><input type="checkbox" id="published-select-all" aria-label="\u5168\u9009" ${allSelected ? "checked" : ""} ${selectedCount && !allSelected ? 'data-indeterminate="1"' : ""}></th>${tableHead}</tr></thead><tbody>${sorted.map(tableRow).join("")}</tbody></table>` : emptyHint}</div></section>`;
+  return { html: html2, rows, sorted, sort: metricsSort2, selected };
+}
+
+// assets/agents/providers-catalog.json
+var providers_catalog_default = { source: "https://models.dev/api.json", popular: ["opencode-go", "anthropic", "openai", "openrouter", "deepseek", "zhipuai-coding-plan"], custom: { id: "_custom", name: "\u81EA\u5B9A\u4E49 OpenAI \u517C\u5BB9\u63D0\u4F9B\u5546" }, providers: [{ id: "302ai", name: "302.AI", api: "https://api.302.ai/v1", family: "openai", env: ["302AI_API_KEY"], models: ["grok-4-1-fast-reasoning", "glm-4.6v", "gpt-5.4", "glm-4.5", "claude-haiku-4-5", "qwen3.7-max", "gemini-3.1-flash-image-preview", "grok-4.7"], popular: false }, { id: "abacus", name: "Abacus", api: "https://routellm.abacus.ai/v1", family: "openai", env: ["ABACUS_API_KEY"], models: ["gpt-5.4", "grok-4-1-fast-non-reasoning", "qwen3.7-max", "gemini-3.1-flash-image-preview", "gpt-5.4-nano", "gpt-5.2-codex", "gpt-5.1-codex", "gemini-2.5-flash-image"], popular: false }, { id: "abliteration-ai", name: "abliteration.ai", api: "https://api.abliteration.ai/v1", family: "openai", env: ["ABLIT_KEY"], models: ["abliterated-model-large-v2", "abliterated-model", "abliterated-model-large"], popular: false }, { id: "above", name: "above.dev", api: "https://api.above.dev/v1", family: "openai", env: ["ABOVE_API_KEY"], models: ["mimo-v2.6-pro", "glm-5.3-flash", "glm-5.2-fast", "qwen3.8-max", "deepseek-v4.1-flash", "mimo-v2.6-pro-ultraspeed", "mimo-v2.6-flash", "glm-5.2"], popular: false }, { id: "agentrouter", name: "AgentRouter", api: "https://agentrouter.org/v1", family: "openai", env: ["AGENTROUTER_API_KEY"], models: ["claude-opus-5", "claude-opus-4-8", "glm-5.3", "gpt-5.6-sol", "deepseek-v4-flash"], popular: false }, { id: "agnes", name: "Agnes AI", api: "https://apihub.agnes-ai.com/v1", family: "openai", env: ["AGNES_API_KEY"], models: ["agnes-2.5-pro-alpha", "agnes-2.0-flash", "agnes-2.5-flash"], popular: false }, { id: "ai-router", name: "AI-ROUTER", api: "https://api.ai-router.dev/v1", family: "openai", env: ["AI_ROUTER_API_KEY"], models: ["gpt-5.4", "gpt-5.6-luna", "gpt-5.5", "gpt-5.6-terra", "gpt-5.6-sol"], popular: false }, { id: "aiand", name: "ai&", api: "https://api.aiand.com/v1", family: "openai", env: ["AIAND_API_KEY"], models: ["motif-technologies/motif-3", "google/gemma-4-31b-it", "deepseek-ai/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4-pro", "deepseek-ai/deepseek-v4-flash", "moonshotai/kimi-k3", "moonshotai/kimi-k2.7-code", "zai-org/glm-5.3-flash"], popular: false }, { id: "ai21", name: "AI21 Labs", api: "https://api.ai21.com/studio/v1", family: "openai", env: ["AI21_API_KEY"], models: ["jamba-large", "jamba-mini"], popular: false }, { id: "ainetcafe", name: "ainetcafe", api: "https://microquickjs.com/v1", family: "openai", env: ["AINETCAFE_API_KEY"], models: ["Kimi-K3"], popular: false }, { id: "aixy", name: "Aixy", api: "https://api.aixy-gateway.com/v1", family: "openai", env: ["AIXY_API_KEY"], models: ["openai/gpt-4.1-mini"], popular: false }, { id: "aki-io", name: "AKI.IO", api: "https://aki.io/v1", family: "openai", env: ["AKI_IO_API_KEY"], models: ["qwen3.8-27b", "deepseek-v4-flash-0731-284b", "qwen3.6-35b", "glm5.3-754b", "mistral4-119b", "gpt-oss-120b", "gemma4-26b"], popular: false }, { id: "alibaba", name: "Alibaba", api: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["DASHSCOPE_API_KEY"], models: ["qwen-flash", "qwen3.5-flash", "qwen3.7-max", "qwen2-5-32b-instruct", "qwq-plus", "qwen2-5-vl-72b-instruct", "qwen3-vl-plus", "qwen3.5-27b"], popular: false }, { id: "alibaba-cn", name: "Alibaba (China)", api: "https://dashscope.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["DASHSCOPE_API_KEY"], models: ["qwen-flash", "qwen3.5-flash", "qwen2-5-coder-32b-instruct", "deepseek-v3-2-exp", "deepseek-r1-distill-qwen-14b", "qwen-math-plus", "qwen-deep-research", "qwen3.7-max"], popular: false }, { id: "alibaba-coding-plan", name: "Alibaba Coding Plan", api: "https://coding-intl.dashscope.aliyuncs.com/v1", family: "openai", env: ["ALIBABA_CODING_PLAN_API_KEY"], models: ["qwen3-coder-next", "qwen3.5-plus", "glm-5", "kimi-k2.5", "qwen3-max-2026-01-23", "qwen3-coder-plus", "MiniMax-M2.5", "glm-4.7"], popular: false }, { id: "alibaba-coding-plan-cn", name: "Alibaba Coding Plan (China)", api: "https://coding.dashscope.aliyuncs.com/v1", family: "openai", env: ["ALIBABA_CODING_PLAN_API_KEY"], models: ["qwen3-coder-next", "qwen3.5-plus", "glm-5", "kimi-k2.5", "qwen3-max-2026-01-23", "qwen3-coder-plus", "MiniMax-M2.5", "glm-4.7"], popular: false }, { id: "alibaba-token-plan", name: "Alibaba Token Plan", api: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["ALIBABA_TOKEN_PLAN_API_KEY"], models: ["happyhorse-1.1-r2v", "qwen3.7-max", "deepseek-v4-flash-0731", "qwen3.8-max", "happyhorse-1.1-t2v", "qwen-image-2.0", "glm-5", "deepseek-v4.1-flash"], popular: false }, { id: "alibaba-token-plan-cn", name: "Alibaba Token Plan (China)", api: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["ALIBABA_TOKEN_PLAN_API_KEY"], models: ["happyhorse-1.1-r2v", "qwen3.7-max", "deepseek-v4-flash-0731", "qwen3.8-max", "happyhorse-1.1-t2v", "qwen-image-2.0", "glm-5", "deepseek-v4.1-flash"], popular: false }, { id: "ambient", name: "Ambient", api: "https://api.ambient.xyz/v1", family: "openai", env: ["AMBIENT_API_KEY"], models: ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4-flash", "z-ai/glm-5.2", "ambient/large", "moonshotai/kimi-k2.6", "moonshotai/kimi-k2.7-code", "zai-org/GLM-5.2-FP8", "zai-org/GLM-5.1-FP8"], popular: false }, { id: "amd", name: "AMD", api: "https://developer.amd.com.cn/radeon/api/v1", family: "openai", env: ["AMD_API_KEY"], models: ["Qwen3.8-27B", "DeepSeek-V4.1-Flash", "DeepSeek-V4-Flash", "Qwen3.8-Flash-Next", "MiniCPM5-2B", "DeepSeek-V4-Flash-Vision-Exp"], popular: false }, { id: "anthropic", name: "Anthropic", api: "https://api.anthropic.com", family: "anthropic", env: ["ANTHROPIC_API_KEY"], models: ["claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-4-5-20251101", "claude-opus-5", "claude-fable-5"], popular: true }, { id: "anyapi", name: "AnyAPI", api: "https://api.anyapi.ai/v1", family: "openai", env: ["ANYAPI_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-7", "cohere/command-r-plus-08-2024", "deepseek/deepseek-chat", "deepseek/deepseek-r1"], popular: false }, { id: "arcee", name: "Arcee", api: "https://api.arcee.ai/api/v1", family: "openai", env: ["ARCEE_API_KEY"], models: ["trinity-large-thinking", "deepseek/deepseek-v4-pro-0813", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash-latest", "thinkingmachines/inkling-small", "moonshotai/kimi-k3", "zai-org/glm-5.2"], popular: false }, { id: "atomic-chat", name: "Atomic Chat", api: "http://127.0.0.1:1337/v1", family: "openai", env: ["ATOMIC_CHAT_API_KEY"], models: ["gemma-4-E4B-it-MLX-4bit", "Meta-Llama-3_1-8B-Instruct-GGUF", "Qwen3_5-9B-Q4_K_M", "gemma-4-E4B-it-IQ4_XS", "Qwen3_5-9B-MLX-4bit"], popular: false }, { id: "auriko", name: "Auriko", api: "https://api.auriko.ai/v1", family: "openai", env: ["AURIKO_API_KEY"], models: ["qwen-3.6-plus", "minimax-m2-7-highspeed", "kimi-k2.6", "grok-4.3", "gemini-3.1-pro-preview", "kimi-k2.5", "gemini-2.5-pro", "gemini-2.5-flash"], popular: false }, { id: "bailing", name: "Bailing", api: "https://api.tbox.cn/api/llm/v1", family: "openai", env: ["BAILING_API_TOKEN"], models: ["Ring-1T", "Ling-1T"], popular: false }, { id: "baseten", name: "Baseten", api: "https://inference.baseten.co/v1", family: "openai", env: ["BASETEN_API_KEY"], models: ["thinkingmachines/inkling-small", "thinkingmachines/inkling", "deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4.1-Flash-Fast", "deepseek-ai/DeepSeek-V4-Pro"], popular: false }, { id: "bee", name: "Bee by HEOSSI", api: "https://api.bee.heossi.com/bee", family: "openai", env: ["BEE_API_KEY"], models: ["bee-buzz", "bee-swarm", "bee-comb", "bee-hive", "bee-brood", "bee-cell"], popular: false }, { id: "berget", name: "Berget.AI", api: "https://api.berget.ai/v1", family: "openai", env: ["BERGET_API_KEY"], models: ["google/gemma-4-31B-it", "Qwen/Qwen3.8-27B-FP8", "mistralai/Mistral-Small-3.2-24B-Instruct-2506", "moonshotai/Kimi-K3", "zai-org/GLM-5.2", "zai-org/GLM-5.3-Flash"], popular: false }, { id: "blueclaw", name: "Blue Claw", api: "https://openai.blueclaw.network/v1", family: "openai", env: ["BLUECLAW_API_KEY"], models: ["Qwen3.6-27B", "Qwen/Qwen3.6-35B-A3B-FP8"], popular: false }, { id: "bothub", name: "Bothub", api: "https://openai.bothub.ru/v1", family: "openai", env: ["BOTHUB_API_KEY"], models: ["gemma-4-31b-it:free", "glm-5.3-flash", "deepseek-v4-flash-0731", "nemotron-3-ultra-550b-a55b:free", "deepseek-v4-pro-0813", "gpt-5.6-luna", "muse-spark-1.3-contributor", "glm-5.3"], popular: false }, { id: "hyper", name: "Charm Hyper", api: "https://hyper.charm.land/v1", family: "openai", env: ["HYPER_API_KEY"], models: ["qwen3.7-max", "qwen3.8-27b", "qwen3.8-2.4t-a95b", "glm-5.3-flash", "deepseek-v4-flash-0731", "qwen3.8-max", "kimi-k3", "deepseek-v4.1-flash"], popular: false }, { id: "chutes", name: "Chutes", api: "https://llm.chutes.ai/v1", family: "openai", env: ["CHUTES_API_KEY"], models: ["Nemotron-3-Nano-Omni-30B-TEE", "unsloth/Mistral-Nemo-Instruct-2407-TEE", "google/gemma-4-31B-turbo-TEE", "Qwen/Qwen3-32B-TEE", "Qwen/Qwen3.6-27B-TEE", "Qwen/Qwen3-235B-A22B-Thinking-2507-TEE", "Qwen/Qwen3.8-27B-TEE", "Qwen/Qwen3.5-397B-A17B-TEE"], popular: false }, { id: "clarifai", name: "Clarifai", api: "https://api.clarifai.com/v2/ext/openai/v1", family: "openai", env: ["CLARIFAI_PAT"], models: ["minimaxai/chat-completion/models/MiniMax-M2_5-high-throughput", "clarifai/main/models/mm-poly-8b", "deepseek-ai/deepseek-ocr/models/DeepSeek-OCR", "mistralai/completion/models/Ministral-3-3B-Reasoning-2512", "mistralai/completion/models/Ministral-3-14B-Reasoning-2512", "moonshotai/chat-completion/models/Kimi-K2_6", "arcee_ai/AFM/models/trinity-mini", "qwen/qwenCoder/models/Qwen3-Coder-30B-A3B-Instruct"], popular: false }, { id: "claudinio", name: "Claudinio", api: "https://api.claudin.io/v1", family: "openai", env: ["CLAUDINIO_API_KEY"], models: ["claudinio", "claudius"], popular: false }, { id: "cline-pass", name: "ClinePass", api: "https://api.cline.bot/api/v1", family: "openai", env: ["CLINE_API_KEY"], models: ["cline-pass/mimo-v2.6-pro", "cline-pass/qwen3.7-max", "cline-pass/mimo-v2.5", "cline-pass/glm-5.3-flash", "cline-pass/qwen3.8-max", "cline-pass/kimi-k3", "cline-pass/deepseek-v4.1-flash", "cline-pass/kimi-k2.6"], popular: false }, { id: "cloudferro-sherlock", name: "CloudFerro Sherlock", api: "https://api-sherlock.cloudferro.com/openai/v1/", family: "openai", env: ["CLOUDFERRO_SHERLOCK_API_KEY"], models: ["meta-llama/Llama-3.3-70B-Instruct", "MiniMaxAI/MiniMax-M2.5", "openai/gpt-oss-120b", "speakleash/Bielik-11B-v2.6-Instruct", "speakleash/Bielik-11B-v3.0-Instruct"], popular: false }, { id: "coralbricks", name: "CoralBricks", api: "https://inference.coralbricks.ai/v1", family: "openai", env: ["CORAL_API_KEY"], models: ["glm-5.3-fp4", "glm-5.3-flash-fp4", "deepseek-v4.1-flash-fast-fp4"], popular: false }, { id: "wandb", name: "CoreWeave", api: "https://api.inference.wandb.ai/v1", family: "openai", env: ["WANDB_API_KEY"], models: ["JetBrains/Mellum2-12B-A2.5B-Instruct", "meta-llama/Llama-3.1-70B-Instruct", "meta-llama/Llama-3.1-8B-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "google/gemma-4-31B-it", "google/gemma-4-26B-A4B-it", "Qwen/Qwen3.8-27B", "Qwen/Qwen3-30B-A3B-Instruct-2507"], popular: false }, { id: "cortecs", name: "Cortecs", api: "https://api.cortecs.ai/v1", family: "openai", env: ["CORTECS_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "gpt-oss-safeguard-120b", "gemma-4-31b-it", "qwen3.8-27b", "gemma-3-27b-it", "qwen3.8-2.4t-a95b", "mistral-large-2402"], popular: false }, { id: "crof", name: "CrofAI", api: "https://crof.ai/v1", family: "openai", env: ["CROF_API_KEY"], models: ["gemma-4-31b-it", "qwen3.8-27b", "kimi-k3-eco", "glm-5.3-flash", "deepseek-v4-flash-0731", "kimi-k3", "deepseek-v4-flash-vision-exp", "kimi-k2.6"], popular: false }, { id: "crossmodel", name: "CrossModel", api: "https://api.crossmodel.ai/v1", family: "openai", env: ["CROSSMODEL_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-opus-5-5", "anthropic/claude-fable-5-1", "anthropic/claude-opus-5", "anthropic/claude-fable-5", "anthropic/claude-opus-4-8", "anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6"], popular: false }, { id: "crusoe", name: "Crusoe", api: "https://api.inference.crusoecloud.com/v1", family: "openai", env: ["CRUSOE_API_KEY"], models: ["zai/GLM-5.1", "zai/GLM-5.2", "meta-llama/Llama-3.3-70B-Instruct", "google/gemma-4-31b-it", "Qwen/Qwen3-235B-A22B-Instruct-2507", "deepseek-ai/DeepSeek-V3-0324", "moonshotai/Kimi-K2.6", "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"], popular: false }, { id: "drun", name: "D.Run (China)", api: "https://chat.d.run/v1", family: "openai", env: ["DRUN_API_KEY"], models: ["public/deepseek-v3", "public/minimax-m25", "public/deepseek-r1"], popular: false }, { id: "daoxe", name: "DaoXE", api: "https://daoxe.com/v1", family: "openai", env: ["DAOXE_API_KEY"], models: ["gpt-5.4", "grok-4.3", "gemini-3.1-pro-preview", "grok-4.5", "kimi-k2.5", "claude-opus-4-8", "gpt-5.5", "claude-haiku-4-5-20251001"], popular: false }, { id: "deepseek", name: "DeepSeek", api: "https://api.deepseek.com", family: "openai", env: ["DEEPSEEK_API_KEY"], models: ["deepseek-v4-flash-vision-exp", "deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"], popular: true }, { id: "llmgateway", name: "DevPass (LLM Gateway)", api: "https://api.llmgateway.io/v1", family: "openai", env: ["LLMGATEWAY_API_KEY"], models: ["grok-4-1-fast-reasoning", "glm-4.6v", "qwen-flash", "gpt-5.4", "glm-4.5", "claude-haiku-4-5", "gpt-5.4-pro", "mimo-v2.6-pro"], popular: false }, { id: "digitalocean", name: "DigitalOcean", api: "https://inference.do-ai.run/v1", family: "openai", env: ["DIGITALOCEAN_ACCESS_TOKEN"], models: ["deepseek-3.2", "openai-gpt-5.5", "openai-gpt-5.2-pro", "all-mini-lm-l6-v2", "multi-qa-mpnet-base-dot-v1", "openai-gpt-image-1", "anthropic-claude-3-opus", "anthropic-claude-4.6-sonnet"], popular: false }, { id: "dinference", name: "DInference", api: "https://api.dinference.com/v1", family: "openai", env: ["DINFERENCE_API_KEY"], models: ["glm-5", "minimax-m2.5", "glm-4.7", "glm-5.2", "glm-5.1", "gpt-oss-120b"], popular: false }, { id: "ebcloud", name: "EBCloud", api: "https://maas-api.ebcloud.com/v1", family: "openai", env: ["EBCLOUD_API_KEY"], models: ["Kimi-K2.6", "GLM-5.1", "DeepSeek-V4-Flash", "DeepSeek-V4-Pro"], popular: false }, { id: "echo", name: "Echo", api: "https://echo.tracerml.ai/v1", family: "openai", env: ["ECHO_API_KEY"], models: ["echo"], popular: false }, { id: "edenai", name: "Eden AI", api: "https://api.edenai.run/v3", family: "openai", env: ["EDENAI_API_KEY"], models: ["deepinfra/nemotron-3-ultra-550b-a55b", "deepinfra/meta-models/Muse-Glimmer-30B", "deepinfra/tencent/Hy3", "deepinfra/tencent/Hy4-preview", "deepinfra/meta-llama/Llama-Guard-3-8B", "deepinfra/meta-llama/Llama-3.2-11B-Vision-Instruct", "deepinfra/meta-llama/Llama-3.3-70B-Instruct", "deepinfra/thinkingmachines/Inkling-Small"], popular: false }, { id: "empiriolabs", name: "EmpirioLabs AI", api: "https://api.empiriolabs.ai/v1", family: "openai", env: ["EMPIRIOLABS_API_KEY"], models: ["qwen3-8-max-0902", "qwen3-6-plus", "qwen3-6-27b", "glm-5-3-flash", "kimi-k2-7-code", "seed-2-0-lite", "deepseek-v4-flash-0731", "mimo-v2-5"], popular: false }, { id: "engy", name: "engy", api: "https://api.engy.ai/v1", family: "openai", env: ["ENGY_API_KEY"], models: ["qwen3.8-27b", "glm-5.3-flash", "deepseek-v4-flash-0731", "kimi-k3", "deepseek-v4.1-flash", "qwen3.6-35b-a3b", "glm-5.2", "glm-5.3"], popular: false }, { id: "evroc", name: "evroc", api: "https://models.think.evroc.com/v1", family: "openai", env: ["EVROC_API_KEY"], models: ["google/gemma-4-26B-A4B-it", "intfloat/multilingual-e5-large-instruct", "Qwen/Qwen3.8-27B", "Qwen/Qwen3-Reranker-4B", "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3-Embedding-8B", "mistralai/Mistral-Medium-3.5-128B", "mistralai/Voxtral-Small-24B-2507"], popular: false }, { id: "fastrouter", name: "FastRouter", api: "https://go.fastrouter.ai/api/v1", family: "openai", env: ["FASTROUTER_API_KEY"], models: ["anthropic/claude-opus-4.1", "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-4", "anthropic/claude-sonnet-4.6", "deepseek/deepseek-v4-pro", "z-ai/glm-5", "z-ai/glm-5.1", "sarvam/sarvam-30b"], popular: false }, { id: "fireworks-ai", name: "Fireworks AI", api: "https://api.fireworks.ai/inference/v1/", family: "openai", env: ["FIREWORKS_API_KEY"], models: ["accounts/fireworks/models/nemotron-3-ultra-nvfp4", "accounts/fireworks/models/kimi-k3", "accounts/fireworks/models/qwen3p8-2p4t-a95b", "accounts/fireworks/models/ember-1", "accounts/fireworks/models/deepseek-v4p1-flash", "accounts/fireworks/models/glm-5p3", "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", "accounts/fireworks/models/inkling"], popular: false }, { id: "freemodel", name: "FreeModel", api: "https://cc.freemodel.dev/v1", family: "anthropic", env: ["FREEMODEL_API_KEY"], models: ["gpt-5.4", "gpt-5.3-codex", "claude-fable-5", "gpt-5.4-mini", "claude-opus-4-8", "gpt-5.5", "claude-opus-4-6", "claude-haiku-4-5-20251001"], popular: false }, { id: "friendli", name: "Friendli", api: "https://api.friendli.ai/serverless/v1", family: "openai", env: ["FRIENDLI_TOKEN"], models: ["google/gemma-4-31B-it", "deepseek-ai/DeepSeek-V3.2", "MiniMaxAI/MiniMax-M2.5", "zai-org/GLM-5.1", "zai-org/GLM-5.2", "zai-org/GLM-5.3-Flash", "zai-org/GLM-5.3"], popular: false }, { id: "frogbot", name: "FrogBot", api: "https://app.frogbot.ai/api/v1", family: "openai", env: ["FROGBOT_API_KEY"], models: ["grok-4-1-fast-reasoning", "gpt-5-4-mini", "claude-haiku-4-5", "grok-4-1-fast-non-reasoning", "gpt-4o", "minimax-m2-5", "gpt-5-4-nano", "kimi-k2.5"], popular: false }, { id: "github-copilot", name: "GitHub Copilot", api: "https://api.githubcopilot.com", family: "openai", env: ["GITHUB_TOKEN"], models: ["gpt-5.4", "grok-4.7", "gpt-5.4-nano", "claude-opus-4.7", "kimi-k3", "gpt-5-mini", "claude-opus-4.8", "gpt-5.3-codex"], popular: false }, { id: "gmicloud", name: "GMI Cloud", api: "https://api.gmi-serving.com/v1", family: "openai", env: ["GMICLOUD_API_KEY"], models: ["anthropic/claude-opus-4.6", "anthropic/claude-opus-4.7", "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-4.6", "Qwen/Qwen3.7-Max", "Qwen/Qwen3.8-Max", "Qwen/Qwen3.8-Flash", "deepseek-ai/DeepSeek-V4-Flash"], popular: false }, { id: "greenpt", name: "GreenPT", api: "https://api.greenpt.ai/v1", family: "openai", env: ["GREENPT_API_KEY"], models: ["glm-5.2-honey-ultra", "glm-5.2-ponytail-lite", "gemma-3-27b-it", "glm-5.3-flash", "deepseek-v4-flash-0731", "qwen3-235b-a22b-instruct-2507", "kimi-k3", "deepseek-v4.1-flash"], popular: false }, { id: "helicone", name: "Helicone", api: "https://ai-gateway.helicone.ai/v1", family: "openai", env: ["HELICONE_API_KEY"], models: ["grok-4-1-fast-reasoning", "grok-3", "llama-4-scout", "llama-guard-4", "mistral-large-2411", "grok-4-1-fast-non-reasoning", "qwen3-vl-235b-a22b-instruct", "mistral-nemo"], popular: false }, { id: "hetzner", name: "Hetzner", api: "https://inference.hetzner.com/api/v1", family: "openai", env: ["HETZNER_API_KEY"], models: ["Qwen3.8-27B", "Qwen/Qwen3.6-35B-A3B-FP8"], popular: false }, { id: "hpc-ai", name: "HPC-AI", api: "https://api.hpc-ai.com/inference/v1", family: "openai", env: ["HPC_AI_API_KEY"], models: ["anthropic/claude-opus-4.7", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash", "moonshotai/kimi-k2.5", "moonshotai/kimi-k2.7-code", "zai-org/glm-5.2", "zai-org/glm-5.1", "minimax/minimax-m2.5"], popular: false }, { id: "huggingface", name: "Hugging Face", api: "https://router.huggingface.co/v1", family: "openai", env: ["HF_TOKEN"], models: ["tencent/Hy3", "tencent/Hy4-preview", "meta-llama/Llama-3.1-8B-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "XiaomiMiMo/MiMo-V2-Flash", "XiaomiMiMo/MiMo-V2.5-Pro", "XiaomiMiMo/MiMo-V2.5", "thinkingmachines/Inkling-Small"], popular: false }, { id: "iflowcn", name: "iFlow", api: "https://apis.iflow.cn/v1", family: "openai", env: ["IFLOW_API_KEY"], models: ["qwen3-vl-plus", "glm-4.6", "qwen3-32b", "qwen3-max", "deepseek-v3", "qwen3-235b-a22b-thinking-2507", "qwen3-max-preview", "qwen3-coder-plus"], popular: false }, { id: "impossibl", name: "Impossibl", api: "https://api.impossibl.com/v1", family: "openai", env: ["IMPOSSIBL_API_KEY"], models: ["cerebras/gpt-oss-120b", "groq/gpt-oss-20b", "groq/gpt-oss-120b", "zai/glm-4.5", "zai/glm-4.6", "zai/glm-5", "zai/glm-4.7", "zai/glm-5.2"], popular: false }, { id: "inception", name: "Inception", api: "https://api.inceptionlabs.ai/v1/", family: "openai", env: ["INCEPTION_API_KEY"], models: ["mercury-edit-2", "mercury-2.5", "mercury-2"], popular: false }, { id: "inceptron", name: "Inceptron", api: "https://api.inceptron.io/v1", family: "openai", env: ["INCEPTRON_API_KEY"], models: ["deepseek-ai/DeepSeek-V4-Flash-0731", "moonshotai/Kimi-K2.6", "moonshotai/Kimi-K2.7-Code", "zai-org/GLM-5.2"], popular: false }, { id: "inco", name: "Inco", api: "https://api.inco.ai/v1", family: "openai", env: ["INCO_API_KEY"], models: ["kimi-k3:fast", "glm-5.3:fast", "glm-5.3-flash:fast", "minimax-m3", "deepseek-v4.1-flash:fast", "minimax-m3:fast", "glm-5.3"], popular: false }, { id: "infer", name: "Infer by Flow7", api: "https://infer.flow7.org/v1", family: "openai", env: ["INFER_API_KEY"], models: ["infer/gpt-6-astra:official", "infer/gpt-5.6-sol:official"], popular: false }, { id: "inference", name: "Inference", api: "https://inference.net/v1", family: "openai", env: ["INFERENCE_API_KEY"], models: ["meta/llama-3.1-8b-instruct", "meta/llama-3.2-11b-vision-instruct", "meta/llama-3.2-1b-instruct", "meta/llama-3.2-3b-instruct", "google/gemma-3", "osmosis/osmosis-structure-0.6b", "mistral/mistral-nemo-12b-instruct", "qwen/qwen3-embedding-4b"], popular: false }, { id: "inferx", name: "InferX", api: "https://model.inferx.net/endpoints/v1", family: "openai", env: ["INFERX_API_KEY"], models: ["gemma-4-31B-it-fp8", "Qwen3.6-35B-A3B-fp8-no-thinking", "Devstral-2-123B-Instruct-2512-int4-AutoRound", "Qwen3.6-27B-FP8", "Qwen3-Coder-Next-FP8", "Qwen3-Coder-Next-FP8-no-thinking", "mimo-v25", "Qwen3-Embedding-8B"], popular: false }, { id: "io-net", name: "IO.NET", api: "https://api.intelligence.io.solutions/api/v1", family: "openai", env: ["IOINTELLIGENCE_API_KEY"], models: ["meta-llama/Llama-3.2-90B-Vision-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", "Qwen/Qwen3-Next-80B-A3B-Instruct", "Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen2.5-VL-32B-Instruct", "deepseek-ai/DeepSeek-R1-0528", "mistralai/Mistral-Nemo-Instruct-2407"], popular: false }, { id: "iteracompute", name: "IteraCompute", api: "https://api.iteracompute.com/v1", family: "openai", env: ["ITERACOMPUTE_API_KEY"], models: ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4-pro-0813", "z-ai/glm-5.3-flash", "z-ai/glm-5.3", "moonshotai/kimi-k3", "minimax/minimax-m3", "ornith-ai/ornith-1.5-35b-a3b", "qwen/qwen3.8-27b"], popular: false }, { id: "jalapeno", name: "Jalapeno Cloud", api: "https://api.jalapeno-cloud.ai/v1", family: "openai", env: ["JALAPENO_API_KEY"], models: ["Qwen3-VL-235B-A22B-Instruct", "MiniMax-M3", "Qwen3-Next-80B-A3B-Instruct", "GLM-5.1", "Hy3", "GLM-5.2", "Qwen3-VL-235B-A22B-Thinking", "Qwen3.5-27B"], popular: false }, { id: "jiekou", name: "Jiekou.AI", api: "https://api.jiekou.ai/openai", family: "openai", env: ["JIEKOU_API_KEY"], models: ["grok-4-1-fast-reasoning", "grok-4-1-fast-non-reasoning", "gpt-5.2-codex", "gpt-5.1-codex", "gemini-3-pro-preview", "gpt-5-codex", "gpt-5-mini", "gpt-5.2-pro"], popular: false }, { id: "kenari", name: "Kenari", api: "https://kenari.id/v1", family: "openai", env: ["KENARI_API_KEY"], models: ["gpt-5-4-mini", "gpt-5-6-luna", "gemma-4-31b-it", "grok-4-5", "gemini-2-5-flash", "nemotron-3-nano-30b-a3b", "glm-5-3-flash", "kimi-k2-7-code"], popular: false }, { id: "kilo", name: "Kilo Gateway", api: "https://api.kilo.ai/api/gateway", family: "openai", env: ["KILO_API_KEY"], models: ["sao10k/l3-lunaris-8b", "sao10k/l3.3-euryale-70b", "sao10k/l3.1-euryale-70b", "kwaipilot/kat-coder-pro-v2.5", "stealth/claude-opus-4.6", "stealth/claude-opus-4.7", "stealth/claude-opus-4.8", "stealth/space-bunny-alpha"], popular: false }, { id: "kimi-code-plan-global", name: "Kimi For Coding (kimi.ai)", api: "https://api.kimi.ai/coding/v1", family: "openai", env: ["KIMI_API_KEY"], models: ["kimi-for-coding-highspeed", "kimi-for-coding", "k3-256k", "k3"], popular: false }, { id: "kimi-code-plan-cn", name: "Kimi For Coding (kimi.com)", api: "https://api.kimi.com/coding/v1", family: "openai", env: ["KIMI_API_KEY"], models: ["kimi-for-coding-highspeed", "kimi-for-coding", "k3-256k", "k3"], popular: false }, { id: "klokintegration", name: "klokintegration.se", api: "https://api-gw.klok.ipaas.se/proxy/kloker-key/v1", family: "openai", env: ["KLOKINTEGRATION_API_KEY"], models: ["Kloker-Integration-Developer", "Kloker", "Kloker-Integration-Architect"], popular: false }, { id: "kosmik", name: "Kosmik Compute", api: "https://api.koscompute.com/v1", family: "openai", env: ["KOSMIK_API_KEY"], models: ["qwen/qwen3.8-27b"], popular: false }, { id: "kuae-cloud-coding-plan", name: "KUAE Cloud Coding Plan", api: "https://coding-plan-endpoint.kuaecloud.net/v1", family: "openai", env: ["KUAE_API_KEY"], models: ["GLM-4.7"], popular: false }, { id: "lilac", name: "Lilac", api: "https://api.getlilac.com/v1", family: "openai", env: ["LILAC_API_KEY"], models: ["google/gemma-4-31b-it", "minimaxai/minimax-m3", "moonshotai/kimi-k2.6", "zai-org/glm-5.2"], popular: false }, { id: "llama", name: "Llama", api: "https://api.llama.com/compat/v1/", family: "openai", env: ["LLAMA_API_KEY"], models: ["llama-4-maverick-17b-128e-instruct-fp8", "groq-llama-4-maverick-17b-128e-instruct", "llama-4-scout-17b-16e-instruct-fp8", "cerebras-llama-4-maverick-17b-128e-instruct", "llama-3.3-70b-instruct", "llama-3.3-8b-instruct", "cerebras-llama-4-scout-17b-16e-instruct"], popular: false }, { id: "llmgateway-providers", name: "LLM Gateway", api: "https://api.llmgateway.io/v1", family: "openai", env: ["LLMGATEWAY_API_KEY"], models: ["consensusprotocol/gemma-4-31b-it", "consensusprotocol/Qwen3.8-27B", "consensusprotocol/glm-5.3-flash", "consensusprotocol/deepseek-v4.1-flash", "consensusprotocol/gpt-oss-20b", "consensusprotocol/deepseek-v4-flash", "deepinfra/mimo-v2.6-pro", "deepinfra/gemma-4-31b-it"], popular: false }, { id: "llmtech", name: "LLM Tech", api: "https://api.llmtech.eu/v1", family: "openai", env: ["LLMTECH_API_KEY"], models: ["nvidia/Qwen3.8-27B-NVFP4"], popular: false }, { id: "llmtr", name: "LLMTR", api: "https://llmtr.com/v1", family: "openai", env: ["LLMTR_API_KEY"], models: ["muse-glimmer-30b-tr", "magibu-11b-v8", "gemma-4", "trendyol-asure-12b", "medgemma-4b", "qwen3-6-35b", "poolside/laguna-xs-2.1", "publicai/apertus-70b-instruct"], popular: false }, { id: "lmstudio", name: "LMStudio", api: "http://127.0.0.1:1234/v1", family: "openai", env: ["LMSTUDIO_API_KEY"], models: ["qwen/qwen3-30b-a3b-2507", "qwen/qwen3-coder-30b", "openai/gpt-oss-20b"], popular: false }, { id: "longcat", name: "LongCat", api: "https://api.longcat.chat/openai", family: "openai", env: ["LONGCAT_API_KEY"], models: ["LongCat-2.0"], popular: false }, { id: "lucidquery", name: "LucidQuery", api: "https://api.lucidquery.com/v1", family: "openai", env: ["LUCIDQUERY_API_KEY"], models: ["lucidquery-agi-01-frontier", "lucidquery-nexus-coder", "lucidnova-rf1-100b", "lucidquery-agi-01-swift"], popular: false }, { id: "lynkr", name: "Lynkr", api: "http://127.0.0.1:8081/v1", family: "openai", env: ["LYNKR_API_KEY"], models: ["lynkr-auto"], popular: false }, { id: "meganova", name: "Meganova", api: "https://api.meganova.ai/v1", family: "openai", env: ["MEGANOVA_API_KEY"], models: ["meta-llama/Llama-3.3-70B-Instruct", "XiaomiMiMo/MiMo-V2-Flash", "Qwen/Qwen3.5-Plus", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen2.5-VL-32B-Instruct", "deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-V3.2", "deepseek-ai/DeepSeek-R1-0528"], popular: false }, { id: "melious", name: "Melious", api: "https://api.melious.ai/v1", family: "openai", env: ["MELIOUS_API_KEY"], models: ["glm-5.3-flash", "deepseek-v4-flash-0731", "kimi-k3", "glm-5", "deepseek-v4.1-flash", "kimi-k2.6", "kimi-k2.5", "glm-5.1"], popular: false }, { id: "merge-gateway", name: "Merge Gateway", api: "https://api-gateway.merge.dev/v1/ai-sdk", family: "openai", env: ["MERGE_GATEWAY_API_KEY"], models: ["zai/glm-4.5", "zai/glm-5.3-flash", "zai/glm-4.6", "zai/glm-5", "zai/glm-4.5v", "zai/glm-4.7-flash", "zai/glm-4.7", "zai/glm-5.2"], popular: false }, { id: "meta", name: "Meta", api: "https://api.meta.ai/v1", family: "openai", env: ["META_MODEL_API_KEY"], models: ["muse-spark-1.3", "muse-spark-1.1", "muse-spark-1.2", "muse-spark-1.2-contributor", "muse-spark-1.3-contributor"], popular: false }, { id: "minimax-cn", name: "MiniMax (minimax.cn)", api: "https://api.minimax.cn/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "minimax", name: "MiniMax (minimax.io)", api: "https://api.minimax.io/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "minimax-cn-coding-plan", name: "MiniMax Token Plan (minimax.cn)", api: "https://api.minimax.cn/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M3.1-Flash-Preview", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "minimax-coding-plan", name: "MiniMax Token Plan (minimax.io)", api: "https://api.minimax.io/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M3.1-Flash-Preview", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "mixlayer", name: "Mixlayer", api: "https://models.mixlayer.ai/v1", family: "openai", env: ["MIXLAYER_API_KEY"], models: ["qwen/qwen3.5-27b", "qwen/qwen3.5-122b-a10b", "qwen/qwen3.5-9b", "qwen/qwen3.5-35b-a3b", "qwen/qwen3.5-397b-a17b"], popular: false }, { id: "moark", name: "Moark", api: "https://moark.com/v1", family: "openai", env: ["MOARK_API_KEY"], models: ["GLM-4.7", "MiniMax-M2.1"], popular: false }, { id: "modal", name: "Modal", api: "https://inference.us-west.modal.direct/v1", family: "openai", env: ["MODAL_PROXY_TOKEN"], models: ["thinkingmachines/Inkling-NVFP4", "Qwen/Qwen3.8-2.4T-A95B", "moonshotai/Kimi-K3", "zai-org/GLM-5.3-Flash"], popular: false }, { id: "model-oracle-ai", name: "Model Oracle AI", api: "https://api.modeloracle.com/api/v1", family: "openai", env: ["MODEL_ORACLE_API_KEY"], models: ["gpt-5.4", "gpt-5.4-nano", "o4-mini", "claude-opus-4.8", "claude-haiku-4.5", "claude-fable-5", "gpt-5.4-mini", "gpt-5.5"], popular: false }, { id: "modelis", name: "Modelis", api: "https://modelishub.com/v1", family: "openai", env: ["MODELIS_API_KEY"], models: ["gemini-2.5-pro", "gemini-2.5-flash", "claude-fable-5", "claude-opus-4-8", "deepseek-v4-pro", "claude-sonnet-4-6", "deepseek-v4-flash", "qwen/qwen3.7-max"], popular: false }, { id: "modelscope", name: "ModelScope", api: "https://api-inference.modelscope.cn/v1", family: "openai", env: ["MODELSCOPE_API_KEY"], models: ["ZhipuAI/GLM-4.6", "ZhipuAI/GLM-4.5", "Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-30B-A3B-Thinking-2507", "Qwen/Qwen3-Coder-30B-A3B-Instruct"], popular: false }, { id: "moonshotai", name: "Moonshot AI", api: "https://api.moonshot.ai/v1", family: "openai", env: ["MOONSHOT_API_KEY"], models: ["kimi-k3", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.7-code"], popular: false }, { id: "moonshotai-cn", name: "Moonshot AI (China)", api: "https://api.moonshot.cn/v1", family: "openai", env: ["MOONSHOT_API_KEY"], models: ["kimi-k2.7-code", "kimi-k2.6", "kimi-k2.7-code-highspeed", "kimi-k3"], popular: false }, { id: "morph", name: "Morph", api: "https://api.morphllm.com/v1", family: "openai", env: ["MORPH_API_KEY"], models: ["morph-v3-large", "morph-v3-fast", "auto"], popular: false }, { id: "nan", name: "NaN", api: "https://api.nan.builders/v1", family: "openai", env: ["NAN_API_KEY"], models: ["qwen-image-2.1", "glm5.3-flash", "gemma4", "qwen3.6", "mimo-v2.6-flash", "qwen3.8-flash", "glm5.3", "deepseek-v4-flash"], popular: false }, { id: "nano-gpt", name: "NanoGPT", api: "https://nano-gpt.com/api/v1", family: "openai", env: ["NANO_GPT_API_KEY"], models: ["deepseek-reasoner-cheaper", "nano-gpt-help", "doubao-seed-2-0-lite-260215", "doubao-seed-2-0-mini-260215", "fastgpt", "doubao-seed-2-0-pro-260215", "ernie-5.0-thinking-preview", "gemini-2.5-flash-lite-preview-09-2025-thinking"], popular: false }, { id: "nearai", name: "NEAR AI Cloud", api: "https://cloud-api.near.ai/v1", family: "openai", env: ["NEARAI_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-7", "black-forest-labs/FLUX.2-klein-4B", "google/gemini-3.5-flash", "google/gemini-2.5-pro"], popular: false }, { id: "nebius", name: "Nebius Token Factory", api: "https://api.tokenfactory.nebius.com/v1", family: "openai", env: ["NEBIUS_API_KEY"], models: ["google/gemma-3-27b-it", "Qwen/Qwen3.8-27B", "Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-Embedding-8B", "Qwen/Qwen3.5-397B-A17B", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Pro-0813"], popular: false }, { id: "neosmith", name: "NeoSmith", api: "https://router.neosmith.ai/v1", family: "openai", env: ["NEOSMITH_API_KEY"], models: ["neosmith.neolite", "neosmith.intelligent-maestro", "neosmith.intelligent-pro", "neosmith.intelligent-basic"], popular: false }, { id: "neuralwatt", name: "Neuralwatt", api: "https://api.neuralwatt.com/v1", family: "openai", env: ["NEURALWATT_API_KEY"], models: ["glm-5.2-short-fast", "kimi-k3-flex", "deepseek-v4-flash-flex", "glm-5.3-flash", "glm-5.2-short-flex", "qwen3.6-35b", "glm-5.2-fast", "kimi-k3"], popular: false }, { id: "nova", name: "Nova", api: "https://api.nova.amazon.com/v1", family: "openai", env: ["NOVA_API_KEY"], models: ["nova-2-pro-v1", "nova-2-lite-v1"], popular: false }, { id: "novita-ai", name: "NovitaAI", api: "https://api.novita.ai/openai", family: "openai", env: ["NOVITA_API_KEY"], models: ["kwaipilot/kat-coder-pro", "deepseek/deepseek-prover-v2-671b", "deepseek/deepseek-r1-distill-qwen-14b", "deepseek/deepseek-v3-0324", "deepseek/deepseek-r1-distill-llama-70b", "deepseek/deepseek-v3-turbo", "deepseek/deepseek-r1-0528-qwen3-8b", "deepseek/deepseek-v3.1-terminus"], popular: false }, { id: "nvidia", name: "Nvidia", api: "https://integrate.api.nvidia.com/v1", family: "openai", env: ["NVIDIA_API_KEY"], models: ["baai/bge-m3", "poolside/laguna-xs-2.1", "abacusai/dracarys-llama-3.1-70b-instruct", "z-ai/glm-5.3-flash", "z-ai/glm-5.2", "z-ai/glm-5.3", "thinkingmachines/inkling", "black-forest-labs/flux_1-schnell"], popular: false }, { id: "oci", name: "OCI Generative AI", api: "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/openai/v1", family: "openai", env: ["OCI_GENAI_API_KEY"], models: ["xai.grok-4.3", "xai.grok-4.20-non-reasoning", "meta.llama-3.3-70b-instruct", "meta.llama-4-scout-17b-16e-instruct", "xai.grok-4.6", "meta.llama-4-maverick-17b-128e-instruct-fp8", "openai.gpt-oss-120b", "openai.gpt-oss-20b"], popular: false }, { id: "ofox", name: "Ofox", api: "https://api.ofox.ai/v1", family: "openai", env: ["OFOX_API_KEY"], models: ["bailian/qwen-flash", "bailian/qwen3.5-flash", "bailian/qwen3.7-max", "bailian/qwen3.8-27b", "bailian/qwen3.5-27b", "bailian/qwen-max", "bailian/qwen3.8-max", "bailian/qwen3-coder-next"], popular: false }, { id: "ollama-cloud", name: "Ollama Cloud", api: "https://ollama.com/v1", family: "openai", env: ["OLLAMA_API_KEY"], models: ["glm-5.3-flash", "nemotron-3-ultra", "kimi-k3", "deepseek-v4.1-flash", "minimax-m2.5", "kimi-k2.6", "qwen3.5:397b", "gpt-oss:20b"], popular: false }, { id: "openai", name: "OpenAI", api: "https://api.openai.com/v1", family: "openai", env: ["OPENAI_API_KEY"], models: ["chatgpt-image-latest", "gpt-5.4", "gpt-5.4-pro", "gpt-3.5-turbo", "gpt-5.5-pro", "text-embedding-3-small", "gpt-5.4-nano", "gpt-realtime-2.1"], popular: true }, { id: "opencode-go", name: "OpenCode Go", api: "https://opencode.ai/zen/go/v1", family: "openai", env: ["OPENCODE_API_KEY"], models: ["mimo-v2.6-pro", "qwen3.7-max", "mimo-v2.5", "grok-4.7", "longcat-2.5-preview-free", "glm-5.3-flash", "qwen3.8-max", "kimi-k3"], popular: true }, { id: "openreason", name: "OpenReason", api: "https://api.openreason.app/v1", family: "openai", env: ["OPENREASON_API_KEY"], models: ["deepseek-ai/deepseek-v4-flash-0731", "moonshotai/kimi-k2.7-code", "openai/gpt-oss-120b"], popular: false }, { id: "openrouter", name: "OpenRouter", api: "https://openrouter.ai/api/v1", family: "openai", env: ["OPENROUTER_API_KEY"], models: ["sao10k/l3-lunaris-8b", "sao10k/l3.3-euryale-70b", "sao10k/l3.1-euryale-70b", "kwaipilot/kat-coder-pro-v2.5", "stealth/space-bunny-alpha", "bytedance-seed/seed-1.6-flash", "bytedance-seed/seed-2.0-lite", "bytedance-seed/seed-2-1-turbo"], popular: true }, { id: "opper", name: "Opper", api: "https://api.opper.ai/v3/compat", family: "openai", env: ["OPPER_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "gpt-5.4-pro", "gemma-4-31b-it", "muse-spark-1.3", "qwen3.8-27b", "gpt-5.5-pro", "gpt-5.4-nano"], popular: false }, { id: "orcarouter", name: "OrcaRouter", api: "https://api.orcarouter.ai/v1", family: "openai", env: ["ORCAROUTER_API_KEY"], models: ["grok/grok-4.3", "grok/grok-4.5", "grok/grok-4.6", "anthropic/claude-opus-4.5", "anthropic/claude-opus-4.6", "anthropic/claude-opus-4.7", "anthropic/claude-opus-4.8", "anthropic/claude-haiku-4.5"], popular: false }, { id: "ovhcloud", name: "OVHcloud AI Endpoints", api: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", family: "openai", env: ["OVHCLOUD_API_KEY"], models: ["qwen3.8-27b", "qwen3guard-gen-8b", "mistral-7b-instruct-v0.3", "qwen3-coder-30b-a3b-instruct", "qwen3guard-gen-0.6b", "gpt-oss-20b", "qwen3.5-9b", "meta-llama-3_3-70b-instruct"], popular: false }, { id: "pareto", name: "Pareto Inference", api: "https://api.paretoinference.com/v1", family: "openai", env: ["PARETO_API_KEY"], models: ["z-ai/glm-5.3-flash"], popular: false }, { id: "pendra", name: "Pendra", api: "https://api.pendra.ai/api/v1", family: "openai", env: ["PENDRA_API_KEY"], models: ["llama3.3:70b", "qwen3-coder:30b", "gpt-oss:120b", "qwen3.6:27b", "glm-4.7-flash", "deepseek-v4-flash"], popular: false }, { id: "perplexity-agent", name: "Perplexity Agent", api: "https://api.perplexity.ai/v1", family: "openai", env: ["PERPLEXITY_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-7", "deepseek/deepseek-v4-flash-0731", "perplexity/sonar"], popular: false }, { id: "pioneer", name: "Pioneer", api: "https://api.fastino.ai/v1", family: "openai", env: ["PIONEER_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "qwen3.7-max", "gpt-5.4-nano", "gpt-4o", "ministral-3b", "magistral-medium", "gpt-5-mini"], popular: false }, { id: "poe", name: "Poe", api: "https://api.poe.com/v1", family: "openai", env: ["POE_API_KEY"], models: ["cerebras/qwen3-32b-cs", "cerebras/llama-3.1-8b-cs", "cerebras/llama-3.3-70b-cs", "cerebras/gpt-oss-120b-cs", "cerebras/qwen3-235b-2507-cs", "empiriolabs/deepseek-v4-pro-el", "empiriolabs/deepseek-v4-flash-el", "anthropic/claude-haiku-3.5"], popular: false }, { id: "poolside", name: "Poolside", api: "https://inference.poolside.ai/v1", family: "openai", env: ["POOLSIDE_API_KEY"], models: ["poolside/laguna-s-2.1", "poolside/laguna-xs-2.1", "poolside/laguna-m.1"], popular: false }, { id: "privatemode-ai", name: "Privatemode AI", api: "http://localhost:8080/v1", family: "openai", env: ["PRIVATEMODE_API_KEY", "PRIVATEMODE_ENDPOINT"], models: ["glm-flash-latest", "glm-5.3-flash", "whisper-large-v3", "kimi-k2.6", "deepseek-ocr-2", "qwen3-embedding-4b", "voxtral-mini-3b", "kimi-latest"], popular: false }, { id: "qihang-ai", name: "QiHang", api: "https://api.qhaigc.net/v1", family: "openai", env: ["QIHANG_API_KEY"], models: ["gpt-5.2-codex", "gemini-3-pro-preview", "gpt-5-mini", "claude-opus-4-5-20251101", "gemini-2.5-flash", "gpt-5.2", "claude-sonnet-4-5-20250929", "gemini-3-flash-preview"], popular: false }, { id: "qiniu-ai", name: "Qiniu", api: "https://api.qnaigc.com/v1", family: "openai", env: ["QINIU_API_KEY"], models: ["glm-4.5", "gemini-3.0-flash-preview", "doubao-seed-2.0-mini", "mimo-v2-flash", "doubao-seed-2.0-lite", "doubao-seed-1.6-thinking", "gemini-2.5-flash-image", "gemini-3.0-pro-image-preview"], popular: false }, { id: "regolo-ai", name: "Regolo AI", api: "https://api.regolo.ai/v1", family: "openai", env: ["REGOLO_API_KEY"], models: ["qwen3.8-27b", "brick-v1-beta", "qwen3.5-122b", "qwen3-coder-next", "apertus-70b", "glm5.2", "qwen3-reranker-4b", "deepseek-ocr-2"], popular: false }, { id: "requesty", name: "Requesty", api: "https://router.requesty.ai/v1", family: "openai", env: ["REQUESTY_API_KEY"], models: ["ring-2.6-1t", "gpt-5.4", "nemotron-3-ultra-nvfp4", "gpt-6.1-sol@eu", "claude-haiku-4-5", "gpt-5.4-pro", "claude-opus-5@eu", "mimo-v2.6-pro"], popular: false }, { id: "routing-run", name: "routing.run", api: "https://api.routing.run/v1", family: "openai", env: ["ROUTING_RUN_API_KEY"], models: ["nemotron-3-ultra", "kimi-k2.6", "qwen3.5-9b", "gpt-5.6-luna", "claude-opus-4-8", "glm-5.2-nitro", "glm-5.2", "kimi-k2.6-nitro"], popular: false }, { id: "runinfra", name: "RunInfra", api: "https://api.runinfra.ai/v1", family: "openai", env: ["RUNINFRA_GATEWAY_KEY"], models: ["Inferact/Qwen3.8-2.4T-A95B-NVFP4", "Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Pro-0813", "zai-org/GLM-5.3-Flash", "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "ornith-ai/Ornith-1.5-35B-A3B"], popular: false }, { id: "sakana", name: "Sakana AI", api: "https://api.sakana.ai/v1", family: "openai", env: ["SAKANA_API_KEY"], models: ["fugu-ultra", "fugu-ultra-20260615", "sakana-namazu", "fugu"], popular: false }, { id: "sarvam", name: "Sarvam AI", api: "https://api.sarvam.ai/v1", family: "openai", env: ["SARVAM_API_KEY"], models: ["sarvam-30b", "sarvam-105b"], popular: false }, { id: "scaleway", name: "Scaleway", api: "https://api.scaleway.ai/v1", family: "openai", env: ["SCALEWAY_API_KEY"], models: ["qwen3.8-27b", "deepseek-v4-flash-0731", "qwen3-235b-a22b-instruct-2507", "whisper-large-v3", "bge-multilingual-gemma2", "qwen3-coder-30b-a3b-instruct", "gemma-4-26b-a4b-it", "llama-3.3-70b-instruct"], popular: false }, { id: "scnet-token-plan", name: "SCNet Token Plan", api: "https://api.scnet.cn/api/llm/v1", family: "openai", env: ["SCNET_API_KEY"], models: ["DeepSeek-V4-Flash-0731", "Kimi-K2.6", "MiniMax-M3", "GLM-5.1", "GLM-5.2", "Qwen3.8-Max", "Kimi-K3", "DeepSeek-V4-Pro-0813"], popular: false }, { id: "scx-ai", name: "SCX.ai", api: "https://api.scx.ai/v1", family: "openai", env: ["SCX_API_KEY"], models: ["GLM-5.2", "Qwen3.8-Max", "MiniMax-M2.7", "gpt-oss-120b"], popular: false }, { id: "sensenova", name: "SenseNova (China)", api: "https://token.sensenova.cn/v1", family: "openai", env: ["SENSENOVA_API_KEY"], models: ["kimi-k3", "sensenova-6.8-flash-lite", "glm-5.2", "deepseek-v4-pro", "deepseek-v4-flash"], popular: false }, { id: "siliconflow", name: "SiliconFlow", api: "https://api.siliconflow.com/v1", family: "openai", env: ["SILICONFLOW_API_KEY"], models: ["ByteDance-Seed/Seed-OSS-36B-Instruct", "nex-agi/Nex-N2-Pro", "tencent/Hunyuan-A13B-Instruct", "tencent/Hy3", "meituan-longcat/LongCat-2.0", "google/gemma-4-12B-it", "google/gemma-4-31B-it", "google/gemma-4-26B-A4B-it"], popular: false }, { id: "siliconflow-cn", name: "SiliconFlow (China)", api: "https://api.siliconflow.cn/v1", family: "openai", env: ["SILICONFLOW_CN_API_KEY"], models: ["ByteDance-Seed/Seed-OSS-36B-Instruct", "tencent/Hunyuan-A13B-Instruct", "Qwen/Qwen3.5-4B", "Qwen/Qwen3.5-27B", "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen3-14B", "Qwen/Qwen3-8B"], popular: false }, { id: "stackit", name: "STACKIT", api: "https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1", family: "openai", env: ["STACKIT_API_KEY"], models: ["google/gemma-3-27b-it", "intfloat/e5-mistral-7b-instruct", "Qwen/Qwen3-VL-235B-A22B-Instruct-FP8", "Qwen/Qwen3-VL-Embedding-8B", "Qwen/Qwen3.6-27B", "cortecs/Llama-3.3-70B-Instruct-FP8-Dynamic", "openai/gpt-oss-20b", "openai/gpt-oss-120b"], popular: false }, { id: "standardcompute", name: "Standard Compute", api: "https://api.stdcmpt.com/v1", family: "openai", env: ["STANDARDCOMPUTE_API_KEY"], models: ["standardcompute"], popular: false }, { id: "stepfun", name: "StepFun (China)", api: "https://api.stepfun.com/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-1-32k", "step-tts-2", "step-5-preview", "step-3.5-flash-2603", "step-2-16k", "stepaudio-2.5-tts", "stepaudio-2.5-asr", "step-3.5-flash"], popular: false }, { id: "stepfun-ai", name: "StepFun (Global)", api: "https://api.stepfun.ai/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-5-preview", "step-3.7-flash", "step-3.5-flash", "stepaudio-2.5-asr", "stepaudio-2.5-tts", "step-2-16k", "step-3.5-flash-2603", "step-tts-2"], popular: false }, { id: "stepfun-step-plan", name: "StepFun Step Plan (China)", api: "https://api.stepfun.com/step_plan/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-5-preview", "step-router-v1", "step-3.5-flash-2603", "step-3.5-flash", "step-3.7-flash"], popular: false }, { id: "stepfun-ai-step-plan", name: "StepFun Step Plan (Global)", api: "https://api.stepfun.ai/step_plan/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-5-preview", "step-3.5-flash-2603", "step-3.5-flash", "step-3.7-flash"], popular: false }, { id: "subconscious", name: "Subconscious", api: "https://api.subconscious.dev/v1", family: "anthropic", env: ["SUBCONSCIOUS_API_KEY"], models: ["subconscious/tim-qwen3.6-27b", "subconscious/glm-5.2"], popular: false }, { id: "submodel", name: "submodel", api: "https://llm.submodel.ai/v1", family: "openai", env: ["SUBMODEL_INSTAGEN_ACCESS_KEY"], models: ["Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", "deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-R1-0528", "deepseek-ai/DeepSeek-V3-0324", "zai-org/GLM-4.5-FP8", "zai-org/GLM-4.5-Air"], popular: false }, { id: "synthetic", name: "Synthetic", api: "https://api.synthetic.new/openai/v1", family: "openai", env: ["SYNTHETIC_API_KEY"], models: ["hf:moonshotai/Kimi-K3", "hf:moonshotai/Kimi-K2.7-Code", "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4", "hf:zai-org/GLM-5.2", "hf:zai-org/GLM-5.3-Flash", "hf:zai-org/GLM-4.7-Flash", "hf:zai-org/GLM-5.3", "hf:deepseek-ai/DeepSeek-V4.1-Flash"], popular: false }, { id: "tempr", name: "Tempr Gateway", api: "https://api.temprhq.io/v1", family: "openai", env: ["TEMPR_API_KEY"], models: ["xiaomi-mimo/mimo-v2.6-pro", "xiaomi-mimo/mimo-v2.6-pro-ultraspeed", "xiaomi-mimo/mimo-v2.6-flash", "cerebras/qwen-3.8-27b", "cerebras/gpt-oss-120b", "groq/allam-2-7b", "groq/qwen/qwen3.8-27b", "groq/openai/gpt-oss-20b"], popular: false }, { id: "tencent-coding-plan", name: "Tencent Coding Plan (China)", api: "https://api.lkeap.cloud.tencent.com/coding/v3", family: "openai", env: ["TENCENT_CODING_PLAN_API_KEY"], models: ["hunyuan-2.0-thinking", "glm-5", "minimax-m2.5", "hunyuan-2.0-instruct", "kimi-k2.5", "tc-code-latest", "hunyuan-turbos", "hunyuan-t1"], popular: false }, { id: "tencent-token-plan", name: "Tencent Token Plan", api: "https://api.lkeap.cloud.tencent.com/plan/v3", family: "openai", env: ["TENCENT_TOKEN_PLAN_API_KEY"], models: ["hy3", "hy4-preview"], popular: false }, { id: "tencent-tokenhub", name: "Tencent TokenHub", api: "https://tokenhub.tencentmaas.com/v1", family: "openai", env: ["TENCENT_TOKENHUB_API_KEY"], models: ["hy3-preview", "hy3", "hy4-preview"], popular: false }, { id: "tensorx", name: "TensorX", api: "https://api.tensorx.ai/v1", family: "openai", env: ["TENSORX_API_KEY"], models: ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro-0813", "deepseek/deepseek-v4-pro", "deepseek/deepseek-r1-0528", "deepseek/deepseek-v3.2", "z-ai/glm-5v-turbo", "z-ai/glm-5.3-flash"], popular: false }, { id: "the-grid-ai", name: "The Grid AI", api: "https://api.thegrid.ai/v1", family: "openai", env: ["THEGRID_API_KEY"], models: ["agent-prime", "code-max", "agent-max", "text-max", "code-prime", "text-prime", "code-standard", "text-standard"], popular: false }, { id: "thinkingmachines", name: "Thinking Machines", api: "https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1", family: "anthropic", env: ["TINKER_API_KEY"], models: ["thinkingmachines/Inkling:peft:262144", "thinkingmachines/Inkling"], popular: false }, { id: "tinfoil", name: "Tinfoil", api: "https://inference.tinfoil.sh/v1", family: "openai", env: ["TINFOIL_API_KEY"], models: ["gpt-oss-safeguard-120b", "glm-5-3-flash", "kimi-k3", "llama3-3-70b", "gemma4-31b", "glm-5-3", "deepseek-v4-1-flash", "nomic-embed-text"], popular: false }, { id: "tokengo", name: "TokenGo", api: "https://api.tokengo.com/v1", family: "openai", env: ["TOKENGO_API_KEY"], models: ["deepseek/deepseek-v3.1", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v3.2", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "z-ai/glm-5", "z-ai/glm-5.2", "z-ai/glm-5.1"], popular: false }, { id: "tokenrouter", name: "TokenRouter", api: "https://api.tokenrouter.com/v1", family: "openai", env: ["TOKENROUTER_API_KEY"], models: ["z-ai/glm-5.3-free"], popular: false }, { id: "trustedrouter", name: "TrustedRouter", api: "https://api.trustedrouter.com/v1", family: "openai", env: ["TRUSTEDROUTER_API_KEY"], models: ["trustedrouter/cheap", "trustedrouter/synth-code", "trustedrouter/e2e", "trustedrouter/zdr", "trustedrouter/fast", "trustedrouter/synth", "trustedrouter/auto"], popular: false }, { id: "umans-ai", name: "Umans AI", api: "https://api.code.umans.ai/v1", family: "openai", env: ["UMANS_AI_API_KEY"], models: ["umans-deepseek-v4.1-flash", "umans-glm-5.3-flash", "umans-flash", "umans-deepseek-v4-flash-0731", "umans-kimi-k3", "umans-glm-5.3", "umans-coder"], popular: false }, { id: "umans-ai-coding-plan", name: "Umans AI Coding Plan", api: "https://api.code.umans.ai/v1", family: "openai", env: ["UMANS_AI_CODING_PLAN_API_KEY"], models: ["umans-deepseek-v4.1-flash", "umans-glm-5.3-flash", "umans-flash", "umans-deepseek-v4-flash-0731", "umans-kimi-k3", "umans-glm-5.3", "umans-qwen3.6-35b-a3b", "umans-coder"], popular: false }, { id: "unorouter", name: "UnoRouter", api: "https://api.unorouter.com/v1", family: "openai", env: ["UNOROUTER_API_KEY"], models: ["gpt-5.5:free", "gpt-5.4", "glm-4.5-flash:free", "gemma-4-31b-it:free", "kimi-k2.6", "nemotron-3-ultra-550b-a55b:free", "gpt-5.4:free", "minimax-m2.7"], popular: false }, { id: "upstage", name: "Upstage", api: "https://api.upstage.ai/v1/solar", family: "openai", env: ["UPSTAGE_API_KEY"], models: ["solar-pro4", "solar-pro3", "solar-mini", "solar-pro2"], popular: false }, { id: "vancine", name: "Vancine", api: "https://vancine.com/v1", family: "openai", env: ["VANCINE_API_KEY"], models: ["MiniMax-M3", "glm-5.3-flash", "qwen3.8-max", "kimi-k3", "deepseek-v4.1-flash", "qwen3.8-flash", "hy4-preview", "glm-5.3"], popular: false }, { id: "vispark", name: "Vispark", api: "https://api.lab.vispark.in/v1", family: "openai", env: ["VISPARK_LAB_API_KEY"], models: ["vispark/vision-large", "vispark/vision-small", "vispark/vision-medium"], popular: false }, { id: "vivgrid", name: "Vivgrid", api: "https://api.vivgrid.com/v1", family: "openai", env: ["VIVGRID_API_KEY"], models: ["viv-fast", "gpt-5.4", "gpt-5.4-nano", "gpt-5.2-codex", "gpt-5.1-codex", "glm-5.3-flash", "kimi-k3", "gpt-5-mini"], popular: false }, { id: "volcengine", name: "Volcengine Ark", api: "https://ark.cn-beijing.volces.com/api/v3", family: "openai", env: ["ARK_API_KEY"], models: ["glm-5-3-flash-260828", "doubao-seed-1-6-251015", "doubao-seed-2-0-pro-260215", "doubao-seed-2-0-lite-260428", "doubao-seed-2-1-pro-260628", "doubao-seed-1-6-vision-250815", "doubao-seed-2-0-mini-260428", "doubao-seed-2-0-code-preview-260215"], popular: false }, { id: "volcengine-coding-plan", name: "Volcengine Ark Coding Plan", api: "https://ark.cn-beijing.volces.com/api/coding/v3", family: "openai", env: ["ARK_CODING_PLAN_API_KEY"], models: ["doubao-seed-2.0-lite", "glm-5.3-flash", "kimi-k3", "doubao-seed-2.1-turbo", "minimax-m3", "doubao-seed-evolving", "deepseek-v4-pro", "glm-5.3"], popular: false }, { id: "vultr", name: "Vultr", api: "https://api.vultrinference.com/v1", family: "openai", env: ["VULTR_API_KEY"], models: ["mimo-v2.6-pro-rl", "qwen3.8-27b", "glm-5.3-flash", "deepseek-v4-flash-0731", "muse-glimmer-30b", "deepseek-v4.1-flash", "laguna-s-2.1", "glm-5.x-menthol"], popular: false }, { id: "wafer.ai", name: "Wafer", api: "https://pass.wafer.ai/v1", family: "openai", env: ["WAFER_API_KEY"], models: ["Kimi-K2.6", "MiniMax-M3", "GLM-5.1", "GLM-5.2", "glm5.2-fast"], popular: false }, { id: "wallaby", name: "Wallaby", api: "https://api.wallabytoken.com/v1", family: "openai", env: ["WALLABY_API_KEY"], models: ["moonshotai/kimi-k3"], popular: false }, { id: "xiaomi", name: "Xiaomi", api: "https://api.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2-flash", "mimo-v2.5", "mimo-v2-omni", "mimo-v2.6-pro-ultraspeed", "mimo-v2-pro", "mimo-v2.5-pro", "mimo-v2.6-flash"], popular: false }, { id: "xiaomi-token-plan-cn", name: "Xiaomi Token Plan (China)", api: "https://token-plan-cn.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2.5", "mimo-v2.5-tts-voicedesign", "mimo-v2.5-tts", "mimo-v2-pro", "mimo-v2-tts", "mimo-v2.5-pro", "mimo-v2.6-flash"], popular: false }, { id: "xiaomi-token-plan-ams", name: "Xiaomi Token Plan (Europe)", api: "https://token-plan-ams.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.5-tts-voiceclone", "mimo-v2.5-pro", "mimo-v2-tts", "mimo-v2-pro", "mimo-v2.5-tts", "mimo-v2.5-tts-voicedesign"], popular: false }, { id: "xiaomi-token-plan-sgp", name: "Xiaomi Token Plan (Singapore)", api: "https://token-plan-sgp.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.5-tts-voiceclone", "mimo-v2.5-pro", "mimo-v2-tts", "mimo-v2-pro", "mimo-v2.5-tts", "mimo-v2.5-tts-voicedesign"], popular: false }, { id: "xpersona", name: "Xpersona", api: "https://www.xpersona.co/v1", family: "openai", env: ["XPERSONA_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "xpersona-frieren-coder", "gpt-5.6", "xpersona-gpt-5.5", "gemini-3.5-flash", "claude-fable-5", "gpt-5.4-mini"], popular: false }, { id: "zai", name: "Z.AI", api: "https://api.z.ai/api/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-4.6v", "glm-4.5", "glm-5v-turbo", "glm-5.3-flash", "glm-4.6", "glm-5", "glm-4.6v-flash", "glm-4.5v"], popular: false }, { id: "zai-coding-plan", name: "Z.AI Coding Plan", api: "https://api.z.ai/api/coding/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-5.3-flash", "glm-5.3-highspeed", "glm-5.2-highspeed", "glm-4.7", "glm-5.2", "glm-5-turbo", "glm-5.3"], popular: false }, { id: "zeldoc", name: "Zeldoc", api: "https://api.zeldoc.ai/v1", family: "openai", env: ["ZELDOC_API_KEY"], models: ["zdev"], popular: false }, { id: "zenifra", name: "Zenifra", api: "https://ai.zenifra.com/v1", family: "openai", env: ["ZENIFRA_AI_KEY"], models: ["alibaba/qwen3.6-35b-a3b"], popular: false }, { id: "zenmux", name: "ZenMux", api: "https://zenmux.ai/api/v1", family: "openai", env: ["ZENMUX_API_KEY"], models: ["anthropic/claude-opus-4.1", "anthropic/claude-opus-4.5", "anthropic/claude-opus-4.6", "anthropic/claude-3.5-haiku", "anthropic/claude-opus-4.7", "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-5-free", "anthropic/claude-haiku-4.5"], popular: false }, { id: "zhipuai", name: "Zhipu AI", api: "https://open.bigmodel.cn/api/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-5v-turbo", "glm-5.3-flash", "glm-5", "glm-5.3-flashx", "glm-5.2", "glm-5.1", "glm-5.3", "glm-4.5-air"], popular: false }, { id: "zhipuai-coding-plan", name: "Zhipu AI Coding Plan", api: "https://open.bigmodel.cn/api/coding/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-5.3-flash", "glm-5.3-highspeed", "glm-5.3", "glm-4.6v"], popular: true }] };
+
+// ui/agent-store.js
+var AGENT_PROVIDERS = [
+  { id: "codex", label: "ChatGPT", blurb: "OpenAI Codex CLI" },
+  { id: "claude", label: "Claude Code", blurb: "Anthropic Claude Code" },
+  { id: "opencode", label: "OpenCode", blurb: "OpenCode CLI" },
+  { id: "antigravity", label: "Antigravity", blurb: "Google Antigravity\uFF08agy\uFF09" }
+];
+function providerCatalog() {
+  return providers_catalog_default;
+}
+function catalogProvider(id) {
+  return providers_catalog_default.providers.find((p) => p.id === id) || null;
+}
+function settingsSection({ title, control, className = "", action = "" }) {
+  const head = title || action ? `<div class="settings-section-head">${title ? `<h3 class="settings-section-title">${esc2(title)}</h3>` : ""}${action}</div>` : "";
+  return `<section class="settings-section ${className}">${head}<div class="settings-section-control">${control}</div></section>`;
+}
+function settingsPanel(inner, className = "") {
+  return `<div class="settings-panel ${className}">${inner}</div>`;
+}
+function settingsField(label, controlHtml) {
+  return `<label class="settings-field"><span class="settings-field-label">${esc2(label)}</span>${controlHtml}</label>`;
+}
+function agentLogoSvg(id, size = 28) {
+  const extensions = {
+    codex: "png",
+    claude: "ico",
+    opencode: "svg",
+    antigravity: "ico"
+  };
+  return extensions[id] ? `<img src="assets/agents/${id}.${extensions[id]}" width="${size}" height="${size}" style="object-fit:contain" alt="">` : "";
+}
+function agentInstalled(st, id) {
+  if (st.agents?.[id]) return true;
+  ensureAgentHttpStore(st);
+  const cfg = st.agentHttp?.[id];
+  return !!(cfg && String(cfg.apiKey || "").trim());
+}
+function ensureAgentsEnabledStore(st) {
+  if (!st.agentsEnabled || typeof st.agentsEnabled !== "object")
+    st.agentsEnabled = {};
+}
+function agentEnabled(st, id) {
+  ensureAgentsEnabledStore(st);
+  return st.agentsEnabled[id] !== false;
+}
+function ensureAgentHttpStore(st) {
+  if (!st.agentHttp || typeof st.agentHttp !== "object") st.agentHttp = {};
+}
+function getAgentHttp(st, provider) {
+  ensureAgentHttpStore(st);
+  return st.agentHttp[provider] || { baseURL: "", apiKey: "" };
+}
+function setAgentHttp(st, provider, cfg) {
+  ensureAgentHttpStore(st);
+  st.agentHttp = { ...st.agentHttp, [provider]: { baseURL: "", apiKey: "", ...cfg } };
+}
+function removeAgentHttp(st, provider) {
+  ensureAgentHttpStore(st);
+  ensureAgentModelsStore(st);
+  ensureAgentsEnabledStore(st);
+  delete st.agentHttp[provider];
+  if (st.agentModels) delete st.agentModels[provider];
+  if (st.agents) delete st.agents[provider];
+  if (st.agentsEnabled) delete st.agentsEnabled[provider];
+  if (st.provider === provider) {
+    const fallback = [...AGENT_PROVIDERS, ...connectedHttpProviders(st)].find(
+      (p) => agentInstalled(st, p.id) && agentEnabled(st, p.id)
+    ) || AGENT_PROVIDERS[0];
+    st.provider = fallback?.id || "codex";
+    st.model = "";
+  }
+}
+function connectedHttpProviders(st) {
+  ensureAgentHttpStore(st);
+  return Object.keys(st.agentHttp).map((id) => providerMeta(st, id)).filter((p) => p?.http);
+}
+function connectedAgentProviders(st) {
+  return [...AGENT_PROVIDERS, ...connectedHttpProviders(st)];
+}
+function providerMeta(st, id) {
+  const cli = AGENT_PROVIDERS.find((x) => x.id === id);
+  if (cli) return cli;
+  ensureAgentHttpStore(st);
+  const cfg = st.agentHttp?.[id];
+  const cat = catalogProvider(id);
+  if (!cfg && !cat) return null;
+  return {
+    id,
+    label: cfg?.label || cat?.name || id,
+    blurb: "HTTP \u76F4\u8C03\uFF08\u9700 API Key\uFF09",
+    http: true,
+    family: cfg?.family || cat?.family || "openai"
+  };
+}
+function installedAgentProviders(st) {
+  return connectedAgentProviders(st).filter((p) => agentInstalled(st, p.id));
+}
+function selectableAgentProviders(st) {
+  return installedAgentProviders(st).filter((p) => agentEnabled(st, p.id));
+}
+function railProviderId(st) {
+  const selectable = selectableAgentProviders(st);
+  if (selectable.some((p) => p.id === st.provider)) return st.provider;
+  return selectable[0]?.id || st.provider;
+}
+function railModelLabel(st, provider = railProviderId(st)) {
+  if (provider === st.provider && st.model) return st.model;
+  if (provider === st.provider) return "\u9ED8\u8BA4";
+  const p = providerMeta(st, provider);
+  return p?.label || "\u9009\u62E9\u6A21\u578B";
+}
+function ensureAgentModelsStore(st) {
+  if (!st.agentModels || typeof st.agentModels !== "object")
+    st.agentModels = {};
+}
+function getAgentModelList(st, provider) {
+  ensureAgentModelsStore(st);
+  const list2 = st.agentModels[provider];
+  return Array.isArray(list2) ? list2.filter(Boolean) : [];
+}
+function setAgentModelList(st, provider, list2) {
+  ensureAgentModelsStore(st);
+  st.agentModels = {
+    ...st.agentModels,
+    [provider]: [...new Set(list2.map((x) => String(x).trim()).filter(Boolean))]
+  };
+}
+function agentSuggestionIds(st, provider, discovered = []) {
+  const saved = getAgentModelList(st, provider);
+  return [.../* @__PURE__ */ new Set([...discovered, ...saved])];
+}
+function agentListItemHtml(st, p) {
+  const installed = agentInstalled(st, p.id);
+  const enabled2 = agentEnabled(st, p.id);
+  const isDefault = st.provider === p.id;
+  const status = installed ? "\u5DF2\u5B89\u88C5" : p.http ? "\u672A\u914D\u7F6E" : "\u672A\u5B89\u88C5";
+  return `<div class="agent-list-item ${isDefault ? "is-default" : ""} ${installed ? "" : "is-missing"} ${enabled2 ? "" : "is-off"}" data-open-agent="${p.id}" role="button" tabindex="0">
+  <div class="agent-card-logo">${agentLogoSvg(p.id)}</div>
+  <span class="agent-list-main">
+    <span class="agent-card-title">
+      <strong>${esc2(p.label)}</strong>
+      ${isDefault ? `<span class="agent-badge agent-badge-default">\u9ED8\u8BA4</span>` : ""}
+      <span class="agent-badge ${installed ? "agent-badge-ok" : "agent-badge-miss"}">${status}</span>
+      ${enabled2 ? "" : `<span class="agent-badge agent-badge-off">\u5DF2\u5173\u95ED</span>`}
+    </span>
+    <span class="agent-card-blurb">${esc2(installed ? p.blurb : p.http ? `${p.blurb}\uFF1A\u586B\u5199 API Key \u540E\u9009\u62E9\u6A21\u578B` : p.blurb)}</span>
+  </span>
+  <label class="agent-switch" title="${enabled2 ? "\u5173\u95ED\u540E\u5BF9\u8BDD\u4E2D\u4E0D\u53EF\u9009" : "\u542F\u7528\u4EE5\u5728\u5BF9\u8BDD\u4E2D\u9009\u62E9"}">
+    <input type="checkbox" role="switch" data-agent-enable="${p.id}" ${enabled2 ? "checked" : ""} aria-label="${enabled2 ? "\u5173\u95ED" : "\u542F\u7528"} ${esc2(p.label)}">
+    <span class="agent-switch-track" aria-hidden="true"></span>
+  </label>
+  ${p.http ? `<button type="button" class="ghost agent-remove-btn" data-agent-remove="${p.id}" title="\u79FB\u9664\u8BE5\u4F9B\u5E94\u5546">\u79FB\u9664</button>` : ""}
+  <span class="account-list-chevron" aria-hidden="true">\u203A</span>
+</div>`;
+}
+function agentHttpPanelHtml(st, p, info = null) {
+  const cfg = getAgentHttp(st, p.id);
+  const cat = catalogProvider(p.id);
+  const masked = cfg.apiKey ? "\u2022\u2022\u2022\u2022" + String(cfg.apiKey).slice(-4) : "";
+  const base2 = cfg.baseURL || cat?.api || "";
+  const hasKey = !!String(cfg.apiKey || "").trim();
+  const codingHint = /zai-coding-plan|zhipuai-coding-plan/.test(p.id) || /coding\/paas/i.test(base2) ? `<p class="settings-hint">\u667A\u8C31 / Z.AI Coding Plan\uFF1A\u56FD\u5185\u7528 <code>https://open.bigmodel.cn/api/coding/paas/v4</code>\uFF0C\u56FD\u9645\u7528 <code>https://api.z.ai/api/coding/paas/v4</code>\uFF1B\u987B\u7528\u7F16\u7A0B\u5957\u9910\u4E13\u7528 Key\u3002</p>` : "";
+  const catalogModels = [.../* @__PURE__ */ new Set([...cat?.models || [], ...info?.models || [], ...cfg.models || []])];
+  if (st.provider === p.id && st.model) setAgentModelList(st, p.id, [.../* @__PURE__ */ new Set([st.model, ...getAgentModelList(st, p.id)])]);
+  const saved = getAgentModelList(st, p.id);
+  const suggestions = [.../* @__PURE__ */ new Set([...catalogModels, ...saved])];
+  const list2 = saved.length ? saved : hasKey ? catalogModels.slice(0, 8) : [];
+  const rows = list2.length ? list2.map((m) => {
+    const active = st.provider === p.id && st.model === m;
+    const verified = catalogModels.includes(m);
+    return `<li class="agent-model-item ${active ? "is-active" : ""}" data-model-row="${esc2(m)}">
+            <code class="agent-model-id">${esc2(m)}</code>${verified ? "" : `<span class="agent-badge">\u81EA\u5B9A\u4E49 \xB7 \u672A\u6838\u9A8C</span>`}
+            ${active ? `<span class="agent-badge agent-badge-default">\u4F7F\u7528\u4E2D</span>` : `<button type="button" class="ghost" data-agent-use="${p.id}" data-model="${esc2(m)}" ${hasKey ? "" : "disabled"}>\u4F7F\u7528</button>`}
+            <button type="button" class="ghost" data-agent-test-model="${p.id}" data-model="${esc2(m)}" ${hasKey ? "" : "disabled"}>\u6D4B\u8BD5</button>
+            <button type="button" class="ghost" data-agent-remove-model="${p.id}" data-model="${esc2(m)}">\u79FB\u9664</button>
+            <span class="agent-model-row-status" data-model-status="${esc2(m)}" role="status"></span>
+          </li>`;
+  }).join("") : `<li class="agent-model-empty settings-hint">${hasKey ? "\u5C1A\u672A\u6DFB\u52A0\u6A21\u578B\u3002\u4ECE\u4E0B\u65B9\u9009\u62E9\u6A21\u578B ID\uFF0C\u6216\u624B\u586B\u540E\u70B9\u300C\u6DFB\u52A0\u300D\u3002" : "\u5148\u5728\u4E0A\u65B9\u586B\u5199 API Key \u5E76\u4FDD\u5B58\uFF0C\u518D\u6DFB\u52A0\u6216\u9009\u62E9\u6A21\u578B\u3002"}</li>`;
+  return `<div class="agent-model-panel">
+    <p class="settings-hint">HTTP \u76F4\u8C03\uFF0C\u65E0\u9700 CLI\u3002Key \u4EC5\u5B58\u672C\u5730\uFF0C\u4E0D\u4E0A\u4F20\u3002</p>
+    ${codingHint}
+    <label class="settings-field"><span class="settings-field-label">Base URL</span><input class="agent-model-input" data-agent-http-base="${p.id}" value="${esc2(base2)}" placeholder="${esc2(cat?.api || "https://api.example.com/v1")}" autocomplete="off"></label>
+    <label class="settings-field"><span class="settings-field-label">API Key${masked ? `\uFF08\u5DF2\u5B58 ${esc2(masked)}\uFF09` : ""}</span><input class="agent-model-input" type="password" data-agent-http-key="${p.id}" ${masked ? `value="${esc2(masked)}" data-key-saved="1" data-key-mask="${esc2(masked)}"` : ""} placeholder="${masked ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u6539\u52A8" : "\u7C98\u8D34 API Key"}" autocomplete="off"></label>
+    <div class="agent-card-actions"><button type="button" class="primary" data-agent-http-save="${p.id}">\u4FDD\u5B58</button><button type="button" class="ghost" data-agent-test-default="${p.id}" ${hasKey ? "" : "disabled"}>\u6D4B\u8BD5\u8FDE\u901A</button><button type="button" class="ghost agent-danger" data-agent-remove="${p.id}">\u79FB\u9664\u4F9B\u5E94\u5546</button></div>
+    <span class="agent-model-row-status" data-model-status="__http__" role="status"></span>
+    <p class="settings-hint" role="status">${esc2(info?.source || (catalogModels.length ? `\u9884\u7F6E\u6A21\u578B ${fmtCount(catalogModels.length)} \u4E2A` : "\u5C1A\u672A\u8BFB\u53D6\u6A21\u578B\u76EE\u5F55"))}${info?.checkedAt ? ` \xB7 ${new Date(info.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}</p>
+    ${info?.error || info?.notice ? `<p class="settings-hint">${esc2(info.error || info.notice)}</p>` : ""}
+    <div class="agent-model-add">
+      <select class="agent-model-select" data-agent-preset="${p.id}" aria-label="\u5E38\u7528\u6A21\u578B">
+        <option value="">\u9009\u62E9\u6A21\u578B ID</option>
+        ${suggestions.map((m) => `<option value="${esc2(m)}">${esc2(m)}${catalogModels.includes(m) ? "" : " \xB7 \u5DF2\u4FDD\u5B58\uFF0C\u672A\u6838\u9A8C"}</option>`).join("")}
+      </select>
+      <input class="agent-model-input" data-agent-pick="${p.id}" placeholder="\u6216\u624B\u52A8\u8F93\u5165\u6A21\u578B ID" autocomplete="off">
+      <button type="button" class="primary" data-agent-add-model="${p.id}">\u6DFB\u52A0</button>
+    </div>
+    <ul class="agent-model-list">${rows}</ul>
+  </div>`;
+}
+function agentModelsPanelHtml(st, p, info) {
+  if (p.http) return agentHttpPanelHtml(st, p, info);
+  const installed = agentInstalled(st, p.id);
+  if (!installed) {
+    return `<p class="settings-hint">\u5B89\u88C5\u5E76\u767B\u5F55\u5BF9\u5E94 CLI \u540E\uFF0C\u53EF\u6DFB\u52A0\u6A21\u578B\u5E76\u9010\u4E00\u6D4B\u8BD5\u8FDE\u901A\u3002</p>`;
+  }
+  if (p.id === "zcode" || info?.selectable === false) {
+    const current2 = info?.current || "";
+    return `<div class="agent-model-panel">
+      <p class="settings-hint">${current2 ? `CLI \u9ED8\u8BA4\u6A21\u578B\uFF1A<code>${esc2(current2)}</code>` : esc2(info?.error || "\u672A\u80FD\u8BFB\u53D6\u9ED8\u8BA4\u6A21\u578B")}</p>
+      <p class="settings-hint">${esc2(p.label)} \u6CBF\u7528 CLI \u9ED8\u8BA4\u6A21\u578B\uFF0C\u8FDE\u901A\u6027\u8BF7\u7528\u53F3\u4E0A\u89D2\u300C\u6D4B\u8BD5\u9ED8\u8BA4\u300D\u3002</p>
+    </div>`;
+  }
+  const saved = getAgentModelList(st, p.id);
+  if (!saved.length && st.provider === p.id && st.model) {
+    setAgentModelList(st, p.id, [st.model]);
+  }
+  const list2 = getAgentModelList(st, p.id);
+  const suggestions = agentSuggestionIds(st, p.id, info?.models || []);
+  const rows = list2.length ? list2.map((m) => {
+    const active = st.provider === p.id && st.model === m;
+    return `<li class="agent-model-item ${active ? "is-active" : ""}" data-model-row="${esc2(m)}">
+            <code class="agent-model-id">${esc2(m)}</code>${!(info?.models || []).includes(m) ? `<span class="agent-badge">\u81EA\u5B9A\u4E49 \xB7 \u672A\u6838\u9A8C</span>` : ""}
+            ${active ? `<span class="agent-badge agent-badge-default">\u4F7F\u7528\u4E2D</span>` : `<button type="button" class="ghost" data-agent-use="${p.id}" data-model="${esc2(m)}">\u4F7F\u7528</button>`}
+            <button type="button" class="ghost" data-agent-test-model="${p.id}" data-model="${esc2(m)}">\u6D4B\u8BD5</button>
+            <button type="button" class="ghost" data-agent-remove-model="${p.id}" data-model="${esc2(m)}">\u79FB\u9664</button>
+            <span class="agent-model-row-status" data-model-status="${esc2(m)}" role="status"></span>
+          </li>`;
+  }).join("") : `<li class="agent-model-empty settings-hint">\u5C1A\u672A\u6DFB\u52A0\u6A21\u578B\u3002\u4ECE\u4E0B\u65B9\u9009\u62E9\u6A21\u578B ID\uFF0C\u6216\u624B\u586B\u540E\u70B9\u300C\u6DFB\u52A0\u300D\u3002</li>`;
+  return `<div class="agent-model-panel">
+    <p class="settings-hint" role="status">${esc2(info?.source || "\u5C1A\u672A\u8BFB\u53D6\u6A21\u578B\u76EE\u5F55")}${info?.checkedAt ? ` \xB7 ${new Date(info.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}${info?.stale ? " \xB7 \u4E0A\u6B21\u6210\u529F\u7ED3\u679C" : ""}</p>
+    ${info?.error || info?.notice ? `<p class="settings-hint">${esc2(info.error || info.notice)}</p>` : ""}
+    <div class="agent-card-actions"><button type="button" class="ghost" data-agent-refresh="${p.id}">\u5237\u65B0\u6A21\u578B</button><button type="button" class="ghost" data-agent-cli-default="${p.id}">\u4F7F\u7528 CLI \u9ED8\u8BA4\u6A21\u578B</button></div>
+    <div class="agent-model-add">
+      <select class="agent-model-select" data-agent-preset="${p.id}" aria-label="\u5E38\u7528\u6A21\u578B">
+        <option value="">\u9009\u62E9\u6A21\u578B ID</option>
+        ${suggestions.map((m) => `<option value="${esc2(m)}">${esc2(m)}${!(info?.models || []).includes(m) ? " \xB7 \u5DF2\u4FDD\u5B58\uFF0C\u672A\u6838\u9A8C" : ""}</option>`).join("")}
+      </select>
+      <input class="agent-model-input" data-agent-pick="${p.id}" placeholder="\u6216\u624B\u52A8\u8F93\u5165\u6A21\u578B ID" autocomplete="off">
+      <button type="button" class="primary" data-agent-add-model="${p.id}">\u6DFB\u52A0</button>
+    </div>
+    <ul class="agent-model-list">${rows}</ul>
+  </div>`;
+}
+
+// ui/model-picker.js
+function modelPickerHtml(st) {
+  const provider = railProviderId(st);
+  const p = providerMeta(st, provider);
+  const label = railModelLabel(st, provider);
+  const agents = selectableAgentProviders(st);
+  const agentRows = agents.length ? agents.map((agent2) => {
+    const models = agent2.id === "zcode" ? [] : getAgentModelList(st, agent2.id);
+    const usingAgent = st.provider === agent2.id;
+    const modelBtns = [
+      `<button type="button" role="menuitemradio" class="model-picker-option" data-provider="${agent2.id}" data-model="" aria-checked="${usingAgent && !st.model}">${usingAgent && !st.model ? "\u2713 " : ""}\u9ED8\u8BA4</button>`,
+      ...models.map(
+        (m) => `<button type="button" role="menuitemradio" class="model-picker-option" data-provider="${agent2.id}" data-model="${esc2(m)}" aria-checked="${usingAgent && st.model === m}">${usingAgent && st.model === m ? "\u2713 " : ""}${esc2(m)}</button>`
+      )
+    ].join("");
+    return `<div class="model-picker-agent" data-agent="${agent2.id}">
+            <button type="button" class="model-picker-agent-btn" role="menuitem" aria-haspopup="menu" aria-expanded="false">
+              <span class="model-picker-logo">${agentLogoSvg(agent2.id, 16)}</span>
+              <span class="model-picker-agent-name">${esc2(agent2.label)}</span>
+              ${usingAgent ? `<span class="model-picker-current">\u4F7F\u7528\u4E2D</span>` : ""}
+              ${I.chevronRight({ size: 12 })}
+            </button>
+            <div class="model-picker-submenu" hidden role="menu">${modelBtns}</div>
+          </div>`;
+  }).join("") : `<p class="model-picker-empty">\u6682\u65E0\u53EF\u7528\u7684 Agent</p>`;
+  return `<div class="model-picker" id="model-picker">
+    <button type="button" id="model-picker-trigger" class="model-picker-trigger" title="${esc2(p?.label || "")} \xB7 ${esc2(label)}" aria-label="\u9009\u62E9\u6A21\u578B\uFF1A${esc2(label)}" aria-haspopup="menu" aria-expanded="false">
+      <span class="model-picker-logo">${agentLogoSvg(provider, 16)}</span>
+      <span class="model-picker-label">${esc2(label)}</span>
+      ${I.chevronDown({ size: 12 })}
+    </button>
+    <div id="model-picker-menu" class="model-picker-menu" hidden role="menu">${agentRows}</div>
+  </div>`;
+}
+function mountModelPicker(root2, { state: state2, toast: toast2, menus, onPick }) {
+  const trigger = root2?.querySelector("#model-picker-trigger");
+  const menu = root2?.querySelector("#model-picker-menu");
+  if (!root2 || !trigger || !menu) return;
+  let onDocPointer = null;
+  const clearFixed = (el) => {
+    el.style.position = "";
+    el.style.left = "";
+    el.style.right = "";
+    el.style.top = "";
+    el.style.bottom = "";
+    el.style.zIndex = "";
+    el.classList.remove("is-fixed");
+  };
+  const closeAll = () => {
+    menu.setAttribute("hidden", "");
+    trigger.setAttribute("aria-expanded", "false");
+    clearFixed(menu);
+    root2.querySelectorAll(".model-picker-submenu").forEach((el) => {
+      el.setAttribute("hidden", "");
+      clearFixed(el);
+    });
+    root2.querySelectorAll(".model-picker-agent-btn").forEach((btn) => {
+      btn.setAttribute("aria-expanded", "false");
+    });
+    if (onDocPointer) {
+      document.removeEventListener("pointerdown", onDocPointer, true);
+      onDocPointer = null;
+    }
+    menus.release(closeAll);
+  };
+  const placeMenu = () => {
+    const rect = trigger.getBoundingClientRect();
+    menu.classList.add("is-fixed");
+    menu.style.position = "fixed";
+    menu.style.zIndex = "200";
+    menu.style.left = "auto";
+    menu.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+    menu.style.top = "auto";
+    menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 8)}px`;
+  };
+  const placeSubmenu = (agentEl) => {
+    const sub = agentEl.querySelector(".model-picker-submenu");
+    const btn = agentEl.querySelector(".model-picker-agent-btn");
+    if (!sub || !btn) return;
+    sub.classList.add("is-fixed");
+    sub.style.position = "fixed";
+    sub.style.zIndex = "201";
+    const btnRect = btn.getBoundingClientRect();
+    const subW = sub.offsetWidth || 160;
+    const subH = sub.offsetHeight || 40;
+    let left = btnRect.left - subW - 4;
+    if (left < 8)
+      left = Math.min(btnRect.right + 4, window.innerWidth - subW - 8);
+    let top = btnRect.bottom - subH;
+    if (top < 8) top = 8;
+    if (top + subH > window.innerHeight - 8)
+      top = Math.max(8, window.innerHeight - subH - 8);
+    sub.style.left = `${left}px`;
+    sub.style.top = `${top}px`;
+    sub.style.right = "auto";
+    sub.style.bottom = "auto";
+  };
+  const openSubmenu = (agentEl) => {
+    root2.querySelectorAll(".model-picker-agent").forEach((el) => {
+      const sub = el.querySelector(".model-picker-submenu");
+      const btn = el.querySelector(".model-picker-agent-btn");
+      const open = !!agentEl && el === agentEl;
+      if (sub) {
+        if (open) {
+          sub.removeAttribute("hidden");
+          placeSubmenu(el);
+        } else {
+          sub.setAttribute("hidden", "");
+          clearFixed(sub);
+        }
+      }
+      if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  };
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    const willOpen = menu.hasAttribute("hidden");
+    menus.dismissActive();
+    if (!willOpen) return;
+    menu.removeAttribute("hidden");
+    trigger.setAttribute("aria-expanded", "true");
+    menus.claim(closeAll);
+    placeMenu();
+    const active = root2.querySelector(
+      `.model-picker-agent[data-agent="${CSS.escape(railProviderId(state2))}"]`
+    );
+    if (active) openSubmenu(active);
+    onDocPointer = (ev) => {
+      const t = (
+        /** @type {Node} */
+        ev.target
+      );
+      if (root2.contains(t) || menu.contains(t)) return;
+      if ([...root2.querySelectorAll(".model-picker-submenu")].some(
+        (s) => s.contains(t)
+      ))
+        return;
+      closeAll();
+    };
+    document.addEventListener("pointerdown", onDocPointer, true);
+  };
+  root2.querySelectorAll(".model-picker-agent").forEach((agentEl) => {
+    const btn = agentEl.querySelector(".model-picker-agent-btn");
+    if (!btn) return;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const sub = agentEl.querySelector(".model-picker-submenu");
+      const opening = sub?.hasAttribute("hidden");
+      openSubmenu(opening ? agentEl : null);
+    };
+    agentEl.onmouseenter = () => openSubmenu(agentEl);
+  });
+  root2.querySelectorAll(".model-picker-option[data-provider]").forEach((opt) => {
+    opt.onclick = async (e) => {
+      e.stopPropagation();
+      const provider = opt.getAttribute("data-provider") || "";
+      const model = opt.getAttribute("data-model") || "";
+      if (!provider || !agentInstalled(state2, provider) || !agentEnabled(state2, provider)) {
+        toast2("\u8BE5 Agent \u4E0D\u53EF\u7528");
+        return;
+      }
+      closeAll();
+      const label = await onPick(provider, model);
+      const logo = trigger.querySelector(".model-picker-logo");
+      const text = trigger.querySelector(".model-picker-label");
+      if (logo) logo.innerHTML = agentLogoSvg(provider, 16);
+      if (text) text.textContent = label;
+      const agentLabel = providerMeta(state2, provider)?.label || "";
+      trigger.title = `${agentLabel} \xB7 ${label}`;
+      trigger.setAttribute("aria-label", `\u9009\u62E9\u6A21\u578B\uFF1A${label}`);
+      root2.querySelectorAll(".model-picker-option[data-provider]").forEach((btn) => {
+        const on = btn.getAttribute("data-provider") === provider && (btn.getAttribute("data-model") || "") === model;
+        btn.setAttribute("aria-checked", on ? "true" : "false");
+        const raw = btn.getAttribute("data-model") || "" || "\u9ED8\u8BA4";
+        const name = btn.getAttribute("data-model") ? raw : "\u9ED8\u8BA4";
+        btn.textContent = on ? `\u2713 ${name}` : name;
+      });
+      root2.querySelectorAll(".model-picker-agent").forEach((el) => {
+        const mark = el.querySelector(".model-picker-current");
+        const isOn = el.getAttribute("data-agent") === provider;
+        if (isOn && !mark) {
+          const name = el.querySelector(".model-picker-agent-name");
+          name?.insertAdjacentHTML(
+            "afterend",
+            `<span class="model-picker-current">\u4F7F\u7528\u4E2D</span>`
+          );
+        } else if (!isOn && mark) mark.remove();
+      });
+    };
+  });
+}
+
+// ui/account-detail-view.js
+function accountDetailShellHtml({ label, tabs, activeTab, body }) {
+  return `<header><div class="header-lead account-detail-lead"><button type="button" class="ghost icon-btn" id="account-detail-back" title="\u8D26\u53F7\u5217\u8868" aria-label="\u8FD4\u56DE\u8D26\u53F7\u5217\u8868">${I.chevronLeft({ size: 22 })}</button><h1 class="dashboard-tagline">${esc2(label)}</h1></div><div class="header-actions"><button type="button" class="danger" id="account-unregister">\u79FB\u9664\u8D26\u53F7</button></div></header><section class="dashboard account-detail settings"><nav class="settings-tabs account-detail-tabs" role="tablist">${tabs.map(
+    (t) => `<button type="button" role="tab" data-account-tab="${t.id}" aria-selected="${activeTab === t.id}" class="${activeTab === t.id ? "active" : ""}">${t.title}</button>`
+  ).join(
+    ""
+  )}</nav><div id="account-detail-body" class="settings-body">${body}</div></section>`;
+}
+function accountDetailHtml({ acc, xMode, backup, wechat }) {
+  const sections = [
+    settingsSection({
+      title: "\u57FA\u672C\u4FE1\u606F",
+      control: settingsPanel(
+        `<div class="account-overview-top"><button type="button" class="account-avatar-btn account-avatar-lg" id="account-set-avatar" title="${acc.avatar ? "\u66F4\u6362\u5934\u50CF" : "\u6DFB\u52A0\u5934\u50CF"}" aria-label="\u4E3A ${esc2(acc.label)} ${acc.avatar ? "\u66F4\u6362\u5934\u50CF" : "\u6DFB\u52A0\u5934\u50CF"}">${accountAvatarHtml(acc, "lg")}</button><div class="account-overview-info"><h2>${esc2(acc.label)}</h2><div class="account-stat-meta"><span class="account-mode-tag">${esc2(accountModeLabel(acc.mode))}</span><span>${acc.drafts ?? 0} \u8349\u7A3F</span><span>${acc.archives ?? 0} \u5DF2\u53D1\u5E03</span><span>${acc.files ?? 0} \u6587\u4EF6</span><span>${formatBytes(acc.bytes)}</span></div></div></div>`
+      )
+    }),
+    settingsSection({
+      title: "\u672C\u5730\u5907\u4EFD",
+      control: settingsPanel(
+        settingsField(
+          "\u5907\u4EFD\u8DEF\u5F84",
+          `<span class="settings-path-row"><input type="text" value="${esc2(backup)}" placeholder="\u672A\u8BBE\u7F6E\uFF0C\u540C\u6B65\u65F6\u53EF\u9009\u62E9" readonly><button type="button" id="account-pick-backup">${I.folder()} \u9009\u62E9</button>${backup ? `<button type="button" class="ghost" id="account-clear-backup">\u6E05\u9664</button>` : ""}</span>`
+        )
+      )
+    })
+  ];
+  if (!xMode) {
+    sections.push(
+      settingsSection({
+        title: "\u5FAE\u4FE1\u516C\u4F17\u53F7",
+        control: settingsPanel(
+          settingsField(
+            "AppID",
+            `<input id="wechat-appid" value="${esc2(wechat.appId || "")}" placeholder="wx\u2026" autocomplete="off">`
+          ) + settingsField(
+            "AppSecret",
+            `<input id="wechat-secret" type="password" value="${esc2(wechat.appSecret || "")}" placeholder="\u5BC6\u94A5" autocomplete="off">`
+          ) + settingsField(
+            "\u9ED8\u8BA4\u4F5C\u8005",
+            `<input id="wechat-author" value="${esc2(wechat.author || "")}" placeholder="\u53EF\u9009" autocomplete="off">`
+          ) + `<p class="settings-hint">\u6BCF\u4E2A\u8D26\u53F7\u72EC\u7ACB\u914D\u7F6E\uFF0C\u63A8\u9001\u8349\u7A3F\u65F6\u4F7F\u7528\u5F53\u524D\u6587\u7AE0\u6240\u5C5E\u8D26\u53F7\u7684\u51ED\u8BC1\u3002</p><div class="settings-panel-footer"><button type="button" id="wechat-test">\u6D4B\u8BD5\u8FDE\u63A5</button><button type="button" class="primary" id="save-wechat">\u4FDD\u5B58</button></div>`
+        )
+      })
+    );
+  }
+  return sections.join("");
+}
+function accountModelHtml({ model, metricsCount }) {
+  const body = model.definitions.map((d) => {
+    let extra = "";
+    if (d.id === "learning") {
+      extra = `<p class="settings-hint">\u5F53\u524D\u8D26\u53F7\u6709 ${fmtCount(metricsCount)} \u7BC7\u5DF2\u53D1\u5E03\u6587\u7AE0\u3002\u5355\u7BC7\u6CE2\u52A8\u4E0D\u4EE3\u8868\u8868\u8FBE\u65B9\u5F0F\u7684\u56E0\u679C\u6548\u679C\u3002</p>`;
+    }
+    if (d.id === "examples" && model.legacy?.some((f) => f.editable)) {
+      extra = `<details class="settings-legacy"><summary>\u67E5\u770B\u65E7 Profile \u8D44\u6599\uFF08\u53EA\u8BFB\uFF09</summary><div class="material-cards">${model.legacy.filter((f) => f.editable).map(
+        (f) => `<button type="button" class="material-card" data-model-legacy="${esc2(f.path)}"><strong>${esc2(f.path)}</strong></button>`
+      ).join("")}</div></details>`;
+    }
+    return settingsSection({
+      title: d.title,
+      control: settingsPanel(
+        `<textarea id="model-text-${d.id}" class="settings-model-text" rows="8" maxlength="${d.limit}">${esc2(model.modules[d.id] || "")}</textarea>` + extra + `<div class="settings-panel-footer settings-panel-footer-split"><small class="settings-hint">${fmtCount(d.limit)} \u5B57\u4EE5\u5185</small><button type="button" class="primary" data-save-model="${d.id}">\u4FDD\u5B58</button></div>`
+      )
+    });
+  }).join("");
+  return body;
+}
+
+// ui/backup-sync.js
+function backupDialogHtml(plan, folderIcon = "") {
+  const {
+    singleGroup,
+    mixedGroups,
+    defaultPath,
+    allHaveDefault,
+    label,
+    rememberTarget,
+    defaultHint
+  } = plan;
+  const canRemember = !mixedGroups;
+  const showDefaultBtn = mixedGroups ? allHaveDefault : !!defaultPath;
+  return `<div class="dialog"><h2>\u672C\u5730\u540C\u6B65</h2><p>\u5C06${esc2(label)}\u5907\u4EFD\u4E3A Markdown \u5230\u672C\u673A\u6587\u4EF6\u5939\u3002</p><p class="muted">\u9ED8\u8BA4\u8DEF\u5F84\uFF1A${esc2(defaultHint)}</p>${canRemember ? `<label class="backup-remember"><input type="checkbox" id="backup-remember" ${defaultPath ? "" : "checked"}> \u5C06\u672C\u6B21\u9009\u62E9\u7684\u8DEF\u5F84\u8BBE\u4E3A${esc2(rememberTarget)}\u9ED8\u8BA4</label>` : ""}<div class="row"><button type="button" id="backup-cancel">\u53D6\u6D88</button>${showDefaultBtn ? `<button type="button" id="backup-pick">${folderIcon} \u9009\u62E9\u5176\u4ED6\u8DEF\u5F84</button><button type="button" class="primary" id="backup-default">${mixedGroups ? "\u6309\u5206\u7EC4\u540C\u6B65\u5230\u9ED8\u8BA4" : "\u540C\u6B65\u5230\u9ED8\u8BA4"}</button>` : `<button type="button" class="primary" id="backup-pick">${folderIcon} \u9009\u62E9\u5E76\u540C\u6B65</button>`}</div></div>`;
+}
+function openBackupSync(plan, { api: api2, toast: toast2, applyAccountState: applyAccountState2, folderIcon = "" }) {
+  const { list: list2, accountId, singleGroup, mixedGroups, defaultPath, perPathDefaults } = plan;
+  const runBackup = async (destDir, remember2) => {
+    let ok = 0;
+    for (const rel of list2) {
+      await api2("published-backup", { rel, destDir });
+      ok += 1;
+    }
+    if (remember2 && singleGroup && destDir !== defaultPath) {
+      await applyAccountState2(
+        await api2("group-set-backup-path", {
+          name: singleGroup,
+          path: destDir
+        })
+      );
+    } else if (remember2 && !singleGroup && !mixedGroups && destDir !== defaultPath) {
+      await applyAccountState2(
+        await api2("account-set-backup-path", {
+          id: accountId,
+          path: destDir
+        })
+      );
+    }
+    toast2(`\u5DF2\u540C\u6B65 ${fmtCount(ok)} \u7BC7\u5230 ${destDir}`);
+  };
+  const runBackupByGroup = async () => {
+    let ok = 0;
+    for (const item of perPathDefaults) {
+      if (!item.dest) throw Error("\u90E8\u5206\u6587\u7AE0\u7F3A\u5C11\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84");
+      await api2("published-backup", { rel: item.rel, destDir: item.dest });
+      ok += 1;
+    }
+    toast2(`\u5DF2\u6309\u5206\u7EC4\u540C\u6B65 ${fmtCount(ok)} \u7BC7`);
+  };
+  $("#backup-sync-modal")?.remove();
+  const m = document.createElement("div");
+  m.id = "backup-sync-modal";
+  m.className = "modal";
+  m.innerHTML = backupDialogHtml(plan, folderIcon);
+  document.body.append(m);
+  const remember = () => !!$("#backup-remember")?.checked;
+  $("#backup-cancel").onclick = () => m.remove();
+  const pickAndSync = async () => {
+    try {
+      const folder = await api2("pick-backup-folder", {
+        defaultPath: defaultPath || perPathDefaults.find((x) => x.dest)?.dest || ""
+      });
+      if (!folder) return;
+      await runBackup(folder, remember());
+      m.remove();
+    } catch (e) {
+      toastError(e, "\u540C\u6B65\u5931\u8D25");
+    }
+  };
+  $("#backup-pick")?.addEventListener("click", pickAndSync);
+  $("#backup-default")?.addEventListener("click", async () => {
+    try {
+      if (mixedGroups) await runBackupByGroup();
+      else await runBackup(defaultPath, false);
+      m.remove();
+    } catch (e) {
+      toastError(e, "\u540C\u6B65\u5931\u8D25");
+    }
+  });
+}
+
 // ui/draft-projects.js
-var PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u6587\u7AE0";
+var PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u8349\u7A3F";
+var LEGACY_PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u6587\u7AE0";
 var X_TITLE_MAX = 40;
 function firstLineTitle(body, max = X_TITLE_MAX) {
   const line = String(body || "").split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean);
@@ -28188,7 +28972,10 @@ function firstLineTitle(body, max = X_TITLE_MAX) {
 }
 function isPlaceholderTitle(title) {
   const t = String(title || "").trim();
-  return !t || t === PLACEHOLDER_TITLE;
+  return !t || t === PLACEHOLDER_TITLE || t === LEGACY_PLACEHOLDER_TITLE;
+}
+function draftDisplayTitle(title) {
+  return isPlaceholderTitle(title) ? PLACEHOLDER_TITLE : String(title);
 }
 function fillTitleFromBody(doc3, max = X_TITLE_MAX) {
   if (!doc3 || !isPlaceholderTitle(doc3.title)) return false;
@@ -28227,8 +29014,8 @@ function groupDraftsByProject(docs, emptyProjects = []) {
 function draftDocButtonHtml(d, selectedId) {
   const updated = d.updated ? new Date(d.updated).toLocaleDateString("zh-CN") : "";
   const words = (d.body || "").length;
-  const meta = updated ? `${updated} \xB7 ${words} \u5B57` : `${words} \u5B57`;
-  return `<button type="button" class="doc ${selectedId === d.id ? "selected" : ""}" draggable="true" data-id="${esc2(d.id)}"><span>${esc2(d.title || PLACEHOLDER_TITLE)}</span><small>${esc2(meta)}</small></button>`;
+  const meta = updated ? `${updated} \xB7 ${fmtCount(words)} \u5B57` : `${fmtCount(words)} \u5B57`;
+  return `<button type="button" class="doc ${selectedId === d.id ? "selected" : ""}" draggable="true" data-id="${esc2(d.id)}"><span>${esc2(draftDisplayTitle(d.title))}</span><small>${esc2(meta)}</small></button>`;
 }
 function draftsSidebarHtml(docs, selectedId, folderIcons, opts = {}) {
   const collapsed = new Set(opts.collapsed || []);
@@ -28250,210 +29037,80 @@ function draftsSidebarHtml(docs, selectedId, folderIcons, opts = {}) {
   return parts.join("");
 }
 
-// store/doc-store.js
-function createDocStore(deps) {
-  let saveTimer = 0;
-  const store = {
-    saveConflict: false,
-    async persist() {
-      clearTimeout(saveTimer);
-      if (deps.isReviewDemo()) {
-        deps.setSavedStatus("\u6F14\u793A\u4E2D \xB7 \u4E0D\u4FDD\u5B58");
-        deps.setDirty(false);
-        return true;
-      }
-      if (store.saveConflict) return false;
-      const state2 = deps.getState();
-      try {
-        const before = JSON.stringify(state2);
-        await deps.api("save", state2);
-        if (before === JSON.stringify(state2)) deps.setDirty(false);
-        deps.setSavedStatus("");
-        return true;
-      } catch (e) {
-        const msg = e && e.message || String(e);
-        if (/外部修改|外部移动|草稿已在外部/.test(msg)) {
-          deps.onExternalConflict(msg);
-          return false;
-        }
-        deps.toast("\u4FDD\u5B58\u5931\u8D25\uFF1A" + msg);
-        return false;
-      }
-    },
-    /** 内容变化：刷新侧栏卡片，标记 dirty，500ms 防抖保存 */
-    markChanged(delay = 500) {
-      const current2 = deps.getCurrent();
-      const card = current2 && deps.queryCard(current2.id);
-      if (card) {
-        card.querySelector("span").textContent = current2.title;
-        card.querySelector("small").textContent = (/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN") + " \xB7 " + current2.body.length + " \u5B57";
-      }
-      deps.setDirty(true);
-      if (current2) current2.updated = (/* @__PURE__ */ new Date()).toISOString();
-      deps.setSavedStatus("\u4FDD\u5B58\u4E2D\u2026");
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => store.persist(), delay);
-    },
-    /** 延迟触发一次保存（审阅流程用），会取消已排队的防抖 */
-    deferPersist(delay = 500) {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => store.persist(), delay);
-    },
-    cancelPending() {
-      clearTimeout(saveTimer);
-    }
-  };
-  return store;
+// ui/calendar-view.js
+var import_calendar3 = __toESM(require_calendar());
+var MAX_PER_CELL = 2;
+var avatarOf = (accounts, id) => accounts.find((a) => a.id === id);
+var avatar = (a, cls) => a ? `<span class="${cls}">${accountAvatarHtml(a)}</span>` : "";
+function chipHtml(item, kind, view) {
+  const working = kind !== "published" && view.busy?.id === item.id;
+  const name = draftDisplayTitle(item.title);
+  const text = `<span class="cal-chip-text">${esc2(name)}</span>`;
+  if (kind === "published")
+    return `<button type="button" class="cal-chip is-published" data-cal-published="${esc2(item.path)}" title="${esc2(name)}">${view.all ? avatar(avatarOf(view.accounts, item.account), "cal-avatar") : ""}${text}</button>`;
+  const late = kind === "planned" && item.overdue;
+  const attr = kind === "planned" ? "data-cal-draft" : "data-cal-unscheduled";
+  return `<button type="button" class="cal-chip is-${kind}${late ? " is-late" : ""}" ${attr}="${esc2(item.id)}" draggable="${working ? "false" : "true"}"${working ? " disabled" : ""} title="${esc2(name)}">${view.all && kind === "planned" ? avatar(avatarOf(view.accounts, item.account), "cal-avatar") : ""}${text}${late ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
 }
-
-// ui/perf.js
-var marks = /* @__PURE__ */ new Map();
-function enabled() {
-  try {
-    return typeof performance !== "undefined" && typeof localStorage !== "undefined" && localStorage.getItem("inkdesk:perf") !== "0";
-  } catch {
-    return typeof performance !== "undefined";
+function gridHtml(model, view) {
+  const cells = [];
+  const blank = () => '<div class="cal-cell is-blank" aria-hidden="true"></div>';
+  for (let i = 0; i < model.offset; i++) cells.push(blank());
+  for (const d of model.days) {
+    const shown = d.items.slice(0, MAX_PER_CELL);
+    const more = d.items.length - shown.length;
+    const selected = d.date === view.selected;
+    const label = `${(0, import_calendar3.monthDay)(d.date)} \u5468${import_calendar3.WEEKDAYS[d.weekday]}${d.today ? "\uFF0C\u4ECA\u5929" : ""}${d.items.length ? `\uFF0C${fmtCount(d.items.length)} \u7BC7` : ""}`;
+    cells.push(
+      `<div class="cal-cell${d.weekday >= 5 ? " is-weekend" : ""}${d.today ? " is-today" : ""}${selected ? " is-selected" : ""}" data-cal-date="${d.date}"><button type="button" class="cal-day" data-cal-day="${d.date}" aria-pressed="${selected}" aria-label="${label}"${d.today ? ' aria-current="date"' : ""}>${d.day}</button>${shown.length ? `<div class="cal-chips">${shown.map((it) => chipHtml(it, it.kind, view)).join("")}</div>` : ""}${more > 0 ? `<button type="button" class="cal-more" data-cal-more="${d.date}">\u8FD8\u6709 ${fmtCount(more)} \u7BC7</button>` : ""}</div>`
+    );
   }
+  while (cells.length % 7) cells.push(blank());
+  return cells.join("");
 }
-function perfStart(name) {
-  if (!enabled()) return 0;
-  const t = performance.now();
-  marks.set(name, t);
-  try {
-    performance.mark(`inkdesk:${name}:start`);
-  } catch {
+function dayCardHtml(day, view, canPick) {
+  const planned = day.items.filter((it) => it.kind === "planned");
+  const published = day.items.filter((it) => it.kind === "published");
+  const count = [
+    planned.length && `${fmtCount(planned.length)} \u7BC7\u8BA1\u5212`,
+    published.length && `${fmtCount(published.length)} \u7BC7\u5DF2\u53D1\u5E03`
+  ].filter(Boolean).join(" \xB7 ");
+  const rows = planned.map((it) => {
+    const working = view.busy?.id === it.id;
+    const off = working ? " disabled" : "";
+    const status = working ? view.busy.kind === "publish" ? "\u6B63\u5728\u53D1\u5E03\u2026" : "\u6B63\u5728\u6392\u671F\u2026" : "";
+    return `<div class="cal-row">${chipHtml(it, "planned", view)}${status ? `<span class="cal-status">${status}</span>` : ""}<span class="cal-grow"></span><button type="button" data-cal-reschedule="${esc2(it.id)}"${off}>\u6539\u671F</button><button type="button" data-cal-unschedule="${esc2(it.id)}"${off}>\u53D6\u6D88\u6392\u671F</button><button type="button" class="primary" data-cal-publish="${esc2(it.id)}"${off}>\u53D1\u5E03</button></div>`;
+  }).join("");
+  const done = published.map((it) => `<div class="cal-row">${chipHtml(it, "published", view)}</div>`).join("");
+  const body = rows && done ? `${rows}<div class="cal-day-group-title">\u5DF2\u53D1\u5E03</div>${done}` : rows || done || '<p class="cal-empty">\u8FD8\u6CA1\u6709\u5B89\u6392</p>';
+  return `<div class="cal-day-card"><div class="cal-day-head"><div class="cal-day-title"><strong>${(0, import_calendar3.monthDay)(day.date)}</strong><span>\u5468${import_calendar3.WEEKDAYS[day.weekday]}</span>${count ? `<span class="cal-count">${count}</span>` : ""}</div><div class="cal-day-actions">${canPick ? `<button type="button" data-cal-pick>\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929</button>` : ""}<button type="button" class="ghost" data-cal-clear>\u53D6\u6D88\u9009\u62E9</button></div></div>${body}</div>`;
+}
+function trayHtml(model, view) {
+  const list2 = model.unscheduled;
+  const groups = [];
+  for (const d of list2) {
+    let g = groups.find((x) => x.id === d.account);
+    if (!g) groups.push(g = { id: d.account, items: [] });
+    g.items.push(d);
   }
-  return t;
+  const order = view.accounts.map((a) => a.id);
+  groups.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+  const body = !list2.length ? '<p class="cal-empty">\u6CA1\u6709\u5F85\u6392\u671F\u7684\u8349\u7A3F</p>' : view.all ? groups.map((g) => {
+    const a = avatarOf(view.accounts, g.id);
+    return `<div class="cal-tray-group"><div class="cal-group-line">${avatar(a, "cal-avatar-lg")}<span>${esc2(a?.label || accountLabelOf(view.accounts, g.id))} \xB7 ${fmtCount(g.items.length)} \u7BC7</span></div><div class="cal-tray-chips">${g.items.map((d) => chipHtml(d, "unscheduled", view)).join("")}</div></div>`;
+  }).join("") : `<div class="cal-tray-chips">${list2.map((d) => chipHtml(d, "unscheduled", view)).join("")}</div>`;
+  const hint = view.selected ? "\u62D6\u5230\u67D0\u4E00\u5929\uFF0C\u6216\u70B9\u65E5\u5361\u91CC\u7684\u300C\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929\u300D" : "\u62D6\u5230\u67D0\u4E00\u5929\u5B8C\u6210\u6392\u671F";
+  return `<div class="cal-tray${list2.length ? "" : " is-empty"}"><div class="cal-tray-head"><strong>\u672A\u6392\u671F</strong><span class="cal-count">${fmtCount(list2.length)} \u7BC7\u8349\u7A3F</span><span class="cal-hint">${hint}</span></div>${body}</div>`;
 }
-function perfEnd(name) {
-  if (!enabled()) return 0;
-  const t0 = marks.get(name) ?? 0;
-  const dt = performance.now() - t0;
-  marks.delete(name);
-  try {
-    performance.mark(`inkdesk:${name}:end`);
-    performance.measure(`inkdesk:${name}`, `inkdesk:${name}:start`, `inkdesk:${name}:end`);
-  } catch {
-  }
-  try {
-    const g = window.__inkdeskPerf = window.__inkdeskPerf || {};
-    const arr = g[name] = g[name] || [];
-    arr.push(Math.round(dt * 10) / 10);
-    if (arr.length > 50) arr.shift();
-  } catch {
-  }
-  return dt;
+function calendarHtml(model, view) {
+  const scope = view.all ? "all" : "account";
+  const seg = (key, label) => `<button type="button" data-cal-scope="${key}" class="${scope === key ? "active" : ""}" aria-pressed="${scope === key}">${esc2(label)}</button>`;
+  const legend = `<div class="cal-legend"><span><i class="cal-dot is-published"></i>\u5DF2\u53D1\u5E03 ${fmtCount(model.published)}</span><span><i class="cal-dot is-planned"></i>\u8BA1\u5212 ${fmtCount(model.planned)}</span>${model.undated ? `<span class="cal-undated" title="\u6709 ${fmtCount(model.undated)} \u7BC7\u5DF2\u53D1\u5E03\u6587\u7AE0\u6CA1\u586B\u53D1\u5E03\u65F6\u95F4\uFF0C\u4E0D\u8FDB\u65E5\u5386">\u672A\u586B\u53D1\u5E03\u65F6\u95F4 ${fmtCount(model.undated)}</span>` : ""}</div>`;
+  const day = model.days.find((d) => d.date === view.selected);
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u65E5\u5386</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="\u65E5\u5386\u8303\u56F4">${seg("account", view.scopeLabel)}${seg("all", "\u5168\u90E8\u8D26\u53F7")}</div></div></header><section class="dashboard cal-page"><div class="cal-card"><div class="cal-bar"><div class="cal-month"><button type="button" class="ghost icon-btn" data-cal-shift="-1" aria-label="\u4E0A\u4E2A\u6708" title="\u4E0A\u4E2A\u6708">${I.chevronLeft()}</button><strong>${model.year}\u5E74${model.month}\u6708</strong><button type="button" class="ghost icon-btn" data-cal-shift="1" aria-label="\u4E0B\u4E2A\u6708" title="\u4E0B\u4E2A\u6708">${I.chevronRight()}</button><button type="button" class="ghost cal-today" data-cal-today>\u4ECA\u5929</button></div>${legend}</div>${day ? dayCardHtml(day, view, model.unscheduled.length > 0) : ""}<div class="cal-weekdays" aria-hidden="true">${import_calendar3.WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}</div><div class="cal-grid">${gridHtml(model, view)}</div></div>${trayHtml(model, view)}</section>`;
 }
-function time(name, fn, ...args) {
-  perfStart(name);
-  try {
-    return fn(...args);
-  } finally {
-    perfEnd(name);
-  }
-}
-
-// ui/accounts.js
-function normalizeAccountMode(mode) {
-  const m = String(mode || "").trim().toLowerCase();
-  return m === "x" ? "x" : "xhs";
-}
-function accountModeLabel(mode) {
-  return normalizeAccountMode(mode) === "x" ? "X" : "\u5C0F\u7EA2\u4E66";
-}
-function accountModeOf(list2, id) {
-  const acc = (list2 || []).find((a) => a.id === id);
-  return normalizeAccountMode(acc?.mode);
-}
-function sameAccount(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const key = (id) => {
-    if (id === "AI" || id.endsWith("_AI")) return "AI";
-    if (id === "Dev" || id.endsWith("_Dev")) return "Dev";
-    return id;
-  };
-  return key(a) === key(b);
-}
-function accountInitial(label) {
-  const s = String(label || "?").trim();
-  return Array.from(s)[0] || "?";
-}
-function accountAvatarHtml(a, extraClass = "") {
-  if (a.avatar) {
-    const src = assetUrl("inkasset://vault/" + encodeURIComponent(a.avatar));
-    return `<img class="account-avatar-img ${extraClass}" src="${esc2(src)}" alt="" draggable="false">`;
-  }
-  return `<span class="account-avatar-fallback ${extraClass}" aria-hidden="true">${esc2(accountInitial(a.label))}</span>`;
-}
-
-// ui/materials-meta.js
-function formatJsonPreview(text) {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text || "";
-  }
-}
-function inferMaterialKind(name) {
-  const ext = String(name || "").split(".").pop().toLowerCase();
-  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
-  if (["md", "markdown"].includes(ext)) return "markdown";
-  if (["html", "htm"].includes(ext)) return "html";
-  if (ext === "json") return "json";
-  if (["txt", "csv", "yaml", "yml", "log", "tsv", "xml"].includes(ext))
-    return "text";
-  return "binary";
-}
-function uint8ToBase64(buf) {
-  let s = "";
-  const step = 32768;
-  for (let i = 0; i < buf.length; i += step) {
-    s += String.fromCharCode(...buf.subarray(i, i + step));
-  }
-  return btoa(s);
-}
-
-// ui/metrics.js
-function formatDelta(n) {
-  if (n == null || n === 0 || !Number.isFinite(Number(n))) return "";
-  const v = Number(n);
-  return (v > 0 ? "+" : "") + v.toLocaleString();
-}
-
-// services/backup-plan.js
-function resolveBackupPlan(st, { paths, account: account2, preview, label: labelOpt }) {
-  const list2 = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
-  if (!list2.length) return null;
-  const first2 = list2[0];
-  const accountId = (st.archives || []).find((a) => a.path === first2)?.account || first2.split("/")[0] || account2;
-  const groups = [...new Set(list2.map((rel) => publishedGroup(st, rel) || ""))];
-  const singleGroup = groups.length === 1 ? groups[0] || null : null;
-  const mixedGroups = groups.length > 1;
-  const defaultPath = singleGroup ? backupPathFor(st, singleGroup, accountId) : "";
-  const perPathDefaults = list2.map((rel) => ({
-    rel,
-    group: publishedGroup(st, rel),
-    dest: backupPathFor(st, publishedGroup(st, rel), accountId)
-  }));
-  const allHaveDefault = perPathDefaults.every((x) => x.dest);
-  const titleOf = (rel) => preview?.path === rel ? preview.title : (st.archives || []).find((a) => a.path === rel)?.title || rel.split("/").pop().replace(/\.md$/, "") || "\u6587\u7AE0";
-  const label = typeof labelOpt === "string" && labelOpt.trim() ? labelOpt.trim() : list2.length === 1 ? `\u300C${titleOf(first2)}\u300D` : `\u9009\u4E2D\u7684 ${list2.length} \u7BC7\u6587\u7AE0`;
-  const rememberTarget = singleGroup ? `\u5206\u7EC4\u300C${singleGroup}\u300D` : mixedGroups ? "\uFF08\u591A\u5206\u7EC4\u65F6\u8BF7\u5206\u522B\u8BBE\u7F6E\uFF09" : "\u8BE5\u8D26\u53F7";
-  const defaultHint = mixedGroups ? allHaveDefault ? "\u5404\u5206\u7EC4\u5DF2\u914D\u7F6E\u9ED8\u8BA4\u8DEF\u5F84\uFF0C\u53EF\u6309\u5206\u7EC4\u5206\u522B\u540C\u6B65" : "\u9009\u4E2D\u6587\u7AE0\u5206\u7EC4\u4E0D\u540C\u6216\u672A\u914D\u7F6E\u8DEF\u5F84\uFF0C\u8BF7\u9009\u62E9\u7EDF\u4E00\u8DEF\u5F84\uFF0C\u6216\u5148\u8BBE\u7F6E\u5206\u7EC4" : defaultPath ? defaultPath : singleGroup ? `\u5206\u7EC4\u300C${singleGroup}\u300D\u672A\u8BBE\u7F6E\uFF08\u53EF\u5728\u8BBE\u7F6E \xB7 \u5206\u7EC4\u4E2D\u914D\u7F6E\uFF09` : "\u672A\u8BBE\u7F6E\uFF08\u53EF\u5148\u4E3A\u6587\u7AE0\u6307\u5B9A\u5206\u7EC4\uFF0C\u6216\u5728\u8BBE\u7F6E \xB7 \u8D26\u53F7\u4E2D\u914D\u7F6E\uFF09";
-  return {
-    list: list2,
-    accountId,
-    groups,
-    singleGroup,
-    mixedGroups,
-    defaultPath,
-    perPathDefaults,
-    allHaveDefault,
-    label,
-    rememberTarget,
-    defaultHint
-  };
+function calendarEmptyHtml() {
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u65E5\u5386</h1></div></header><section class="dashboard cal-page"><p class="cal-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></section>`;
 }
 
 // node_modules/marked/lib/marked.esm.js
@@ -30911,6 +31568,629 @@ function sanitizeHtmlPreview(html2) {
   return d.body.innerHTML;
 }
 
+// ui/settings-view.js
+function settingsHtml(tab2, st, accounts) {
+  const tabs = [
+    { id: "config", title: "\u914D\u7F6E" },
+    { id: "agents", title: "\u6A21\u578B" },
+    { id: "accounts", title: "\u8D26\u53F7" },
+    { id: "groups", title: "\u5206\u7EC4" },
+    { id: "skills", title: "\u6280\u80FD" }
+  ];
+  const update = st._update;
+  const updateNotes = String(update?.notes || "").trim();
+  const updateNotesHtml = updateNotes ? `<div class="settings-update-notes"><div class="settings-status-row"><div><span class="settings-field-label">${update.available ? `\u65B0\u7248\u672C ${esc2(update.latest)} \u66F4\u65B0\u5185\u5BB9` : `\u6700\u65B0\u7248\u672C ${esc2(update.latest || st._appVersion || "")} \u66F4\u65B0\u5185\u5BB9`}</span></div></div><div class="settings-update-body is-md">${safeHTML(updateNotes)}</div></div>` : "";
+  const configBody = [
+    settingsSection({
+      control: settingsPanel(
+        `<h3 class="settings-section-title">\u5173\u4E8E</h3><div class="settings-app-identity"><img src="assets/logo.png" alt="" class="settings-app-logo" width="48" height="48"><div class="settings-app-meta"><strong class="settings-app-name">Aster*</strong><div class="settings-status-row"><div><span class="settings-field-label">\u5F53\u524D\u7248\u672C</span><strong class="settings-version">${esc2(st._appVersion || "\u2026")}</strong></div>${update?.available ? `<div><span class="settings-field-label">\u6700\u65B0\u7248\u672C</span><strong class="settings-version settings-version-latest">${esc2(update.latest)}</strong></div>` : ""}</div></div></div>` + updateNotesHtml + `<div class="settings-panel-footer"><button type="button" id="open-releases">${I.external()} \u53D1\u5E03\u9875</button><button type="button" id="check-update">${I.refresh()} \u68C0\u6D4B\u66F4\u65B0</button>${update?.available ? `<button type="button" class="primary" id="install-update">\u4E0B\u8F7D\u5E76\u5B89\u88C5</button>` : ""}</div>`
+      )
+    }),
+    settingsSection({
+      control: settingsPanel(
+        `<h3 class="settings-section-title">\u4ED3\u5E93\u8DEF\u5F84</h3>${st.warnings?.length ? `<p class="notice">${st.warnings.map(esc2).join("<br>")}</p>` : ""}<span class="settings-path-row"><input id="vault-path" value="${esc2(st.vaultPath || st.source || "")}" placeholder="\u9009\u62E9 Content_OS \u76EE\u5F55" readonly><button type="button" id="pick-vault" ${st.vaultLocked ? "disabled" : ""}>${I.folder()} \u9009\u62E9</button><button type="button" class="ghost" id="refresh-vault">${I.refresh()} \u5237\u65B0</button></span>` + (st.vaultLocked ? `<p class="settings-hint">\u5F53\u524D\u4ED3\u5E93\u7531\u73AF\u5883\u53D8\u91CF\u6307\u5B9A\uFF0C\u65E0\u6CD5\u5728\u754C\u9762\u4E2D\u66F4\u6539\u3002</p>` : "")
+      )
+    })
+  ].join("");
+  const agentsBody = [
+    settingsSection({
+      className: "settings-section-agents",
+      control: `<section id="agent-usage" class="agent-usage"></section>`
+    }),
+    settingsSection({
+      title: "\u6A21\u578B\u8FDE\u63A5",
+      className: "settings-section-agents",
+      action: `<button type="button" class="primary" id="add-agent-provider">${I.plus()} \u6DFB\u52A0</button>`,
+      control: `<div class="agent-card-list">${connectedAgentProviders(st).map((p) => agentListItemHtml(st, p)).join("")}</div>`
+    })
+  ].join("");
+  const accountsBody = settingsSection({
+    control: `<div class="settings-panel-toolbar"><button type="button" id="register-account">${I.folder()} \u9009\u62E9\u6587\u4EF6\u5939</button><button type="button" class="primary" id="create-account">${I.plus()} \u65B0\u5EFA\u8D26\u53F7</button></div>` + (accounts.length ? `<div class="account-list">${accounts.map(
+      (a) => `<button type="button" class="account-list-item" data-open-account="${esc2(a.id)}"><span class="account-avatar-btn account-avatar-md" aria-hidden="true">${accountAvatarHtml(a)}</span><span class="account-list-main"><strong>${esc2(a.label)} <em class="account-mode-tag">${esc2(accountModeLabel(a.mode))}</em></strong><span class="muted">${a.drafts ?? 0} \u8349\u7A3F \xB7 ${a.archives ?? 0} \u5DF2\u53D1\u5E03 \xB7 ${formatBytes(a.bytes)}</span></span><span class="account-list-chevron" aria-hidden="true">\u203A</span></button>`
+    ).join("")}</div>` : settingsPanel(
+      `<p class="settings-empty">\u5C1A\u672A\u6DFB\u52A0\u8D26\u53F7\u3002\u53EF\u9009\u62E9\u4ED3\u5E93\u5185\u5DF2\u6709\u6587\u4EF6\u5939\uFF0C\u6216\u65B0\u5EFA\u8D26\u53F7\u3002</p>`
+    ))
+  });
+  const groups = groupNames(st);
+  const groupsBody = settingsSection({
+    control: `<div class="settings-panel-toolbar"><button type="button" id="sync-grouped-articles">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" class="primary" id="create-group">${I.plus()} \u65B0\u5EFA\u5206\u7EC4</button></div>` + (groups.length ? settingsPanel(
+      `<table class="groups-table"><thead><tr><th>\u5206\u7EC4</th><th>\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84</th><th class="groups-actions-col">\u64CD\u4F5C</th></tr></thead><tbody>${groups.map((name) => {
+        const backup = st.groups?.[name]?.backupPath || "";
+        return `<tr><td>${groupChipHtml(name)}</td><td><span class="settings-path-row groups-path-row"><input type="text" value="${esc2(backup)}" placeholder="\u672A\u8BBE\u7F6E\uFF0C\u540C\u6B65\u65F6\u53EF\u9009\u62E9\u5E76\u8BB0\u4F4F" readonly><button type="button" data-pick-group-backup="${esc2(name)}">${I.folder()} \u9009\u62E9</button>${backup ? `<button type="button" class="ghost" data-clear-group-backup="${esc2(name)}">\u6E05\u9664</button>` : ""}</span></td><td class="groups-actions-col"><button type="button" class="ghost" data-rename-group="${esc2(name)}">\u91CD\u547D\u540D</button><button type="button" class="ghost" data-delete-group="${esc2(name)}">\u5220\u9664</button></td></tr>`;
+      }).join("")}</tbody></table>`,
+      "settings-panel-flush"
+    ) : settingsPanel(
+      `<p class="settings-empty">\u8FD8\u6CA1\u6709\u5206\u7EC4\u3002\u65B0\u5EFA\u540E\u5373\u53EF\u5728\u6587\u7AE0\u4E2D\u9009\u7528\uFF0C\u5E76\u4E3A\u6BCF\u4E2A\u5206\u7EC4\u8BBE\u7F6E\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84\u3002</p>`
+    ))
+  });
+  const body = tab2 === "config" ? configBody : tab2 === "agents" ? agentsBody : tab2 === "accounts" ? accountsBody : tab2 === "skills" ? `<div id="skills-settings-root"></div>` : groupsBody;
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BBE\u7F6E</h1></div></header><section class="dashboard settings"><nav class="settings-tabs" role="tablist">${tabs.map(
+    (t) => `<button type="button" role="tab" data-settings-tab="${t.id}" aria-selected="${tab2 === t.id}" class="${tab2 === t.id ? "active" : ""}">${t.title}</button>`
+  ).join("")}</nav><div class="settings-body">${body}</div></section>`;
+}
+
+// ui/popover.js
+function showContextMenu(x, y, items) {
+  $("#context-menu")?.remove();
+  const menu = document.createElement("div");
+  menu.id = "context-menu";
+  menu.className = "context-menu";
+  menu.style.left = Math.min(x, window.innerWidth - 180) + "px";
+  menu.style.top = Math.min(y, window.innerHeight - 80) + "px";
+  menu.innerHTML = items.map(
+    (it, i) => `<button type="button" data-ctx="${i}" class="${it.danger ? "danger" : ""}">${esc2(it.label)}</button>`
+  ).join("");
+  document.body.append(menu);
+  const close2 = () => {
+    menu.remove();
+    window.removeEventListener("click", close2);
+    window.removeEventListener("contextmenu", close2);
+    window.removeEventListener("scroll", close2, true);
+  };
+  [...menu.querySelectorAll("[data-ctx]")].forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const item = items[+b.dataset.ctx];
+      close2();
+      item?.run();
+    };
+  });
+  setTimeout(() => {
+    window.addEventListener("click", close2);
+    window.addEventListener("contextmenu", close2);
+    window.addEventListener("scroll", close2, true);
+  }, 0);
+}
+function openMenu(anchor, html2, { width = 280, onClose } = {}) {
+  closeMenu();
+  const el = document.createElement("div");
+  el.className = "float-menu";
+  el.style.cssText = `position:fixed;z-index:900;min-width:${width}px;max-width:min(${width + 80}px,92vw);max-height:min(70vh,560px);overflow:auto`;
+  el.innerHTML = html2;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect();
+  let left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
+  let top = r.bottom + 6;
+  if (top + 200 > window.innerHeight - 12) top = Math.max(8, r.top - 208);
+  el.style.left = left + "px";
+  el.style.top = top + "px";
+  const close2 = (e) => {
+    if (e && (e.target === anchor || el.contains(e.target))) return;
+    destroy();
+  };
+  const destroy = () => {
+    el.remove();
+    window.removeEventListener("click", close2, true);
+    window.removeEventListener("resize", destroy);
+    openMenu._el = null;
+    onClose?.();
+  };
+  window.addEventListener("click", close2, true);
+  window.addEventListener("resize", destroy);
+  openMenu._el = el;
+  openMenu.close = destroy;
+  return el;
+}
+function closeMenu() {
+  openMenu.close?.();
+}
+
+// ui/calendar.js
+var escapeHandler = null;
+var focusSelector = (el) => el.dataset.calScope != null ? `[data-cal-scope="${el.dataset.calScope}"]` : el.dataset.calShift != null ? `[data-cal-shift="${el.dataset.calShift}"]` : el.hasAttribute("data-cal-today") ? "[data-cal-today]" : el.dataset.calDay || el.dataset.calMore ? `[data-cal-day="${el.dataset.calDay || el.dataset.calMore}"]` : "";
+function mountCalendar(root2, deps) {
+  const { model, view, on } = deps;
+  closeMenu();
+  root2.innerHTML = calendarHtml(model, view);
+  const openPicker = (anchor) => {
+    const list2 = model.unscheduled;
+    const html2 = `<div class="cal-menu">${list2.map((d, i) => {
+      const a = view.accounts.find((x) => x.id === d.account);
+      return `<button type="button" data-cal-pick-item="${i}">${view.all && a ? `<span class="cal-avatar">${accountAvatarHtml(a)}</span>` : ""}<span>${esc2((view.all && a ? a.label + " \xB7 " : "") + draftDisplayTitle(d.title))}</span></button>`;
+    }).join("")}</div>`;
+    const menu = openMenu(anchor, html2, { width: 320 });
+    menu.querySelectorAll("[data-cal-pick-item]").forEach((b) => {
+      b.onclick = () => {
+        closeMenu();
+        on.schedule(list2[+b.dataset.calPickItem].id, view.selected);
+      };
+    });
+  };
+  const openReschedule = (anchor) => {
+    const menu = openMenu(
+      anchor,
+      '<div class="cal-menu is-date"><label for="cal-reschedule-date">\u6539\u5230</label><input id="cal-reschedule-date" type="date"></div>',
+      { width: 240 }
+    );
+    const input = menu.querySelector("input");
+    input.focus();
+    const commit = () => {
+      if (!input.value || !input.isConnected) return;
+      closeMenu();
+      on.schedule(anchor.dataset.calReschedule, input.value);
+    };
+    input.onchange = commit;
+    input.oninput = commit;
+  };
+  root2.onclick = (e) => {
+    const hit = (sel) => e.target.closest(sel);
+    const kb = e.detail === 0;
+    let el;
+    if (el = hit("[data-cal-scope]")) {
+      if (kb) on.focus(focusSelector(el));
+      return on.scope(el.dataset.calScope);
+    }
+    if (el = hit("[data-cal-shift]")) {
+      if (kb) on.focus(focusSelector(el));
+      return on.shift(+el.dataset.calShift);
+    }
+    if (el = hit("[data-cal-today]")) {
+      if (kb) on.focus(focusSelector(el));
+      return on.today();
+    }
+    if (el = hit("[data-cal-pick]")) return openPicker(el);
+    if (hit("[data-cal-clear]")) return on.select(null);
+    if (el = hit("[data-cal-reschedule]")) return openReschedule(el);
+    if (el = hit("[data-cal-unschedule]"))
+      return on.schedule(el.dataset.calUnschedule, null);
+    if (el = hit("[data-cal-publish]")) return on.publish(el.dataset.calPublish);
+    if (el = hit(".cal-chip[data-cal-published]"))
+      return on.openPublished(el.dataset.calPublished);
+    if (el = hit(".cal-chip[data-cal-draft]")) return on.openDraft(el.dataset.calDraft);
+    if (el = hit("[data-cal-day], [data-cal-more]")) {
+      const date = el.dataset.calDay || el.dataset.calMore;
+      if (kb) on.focus(`[data-cal-day="${date}"]`);
+      return on.select(view.selected === date ? null : date);
+    }
+    el = hit(".cal-cell[data-cal-date]");
+    if (el) return on.select(el.dataset.calDate);
+  };
+  root2.querySelectorAll('.cal-chip[draggable="true"]').forEach((b) => {
+    b.addEventListener("dragstart", (e) => {
+      e.dataTransfer.setData(
+        "text/inkdesk-schedule",
+        b.dataset.calDraft || b.dataset.calUnscheduled
+      );
+      e.dataTransfer.effectAllowed = "move";
+      b.classList.add("dragging");
+    });
+    b.addEventListener("dragend", () => {
+      b.classList.remove("dragging");
+      root2.querySelectorAll(".is-drop-target").forEach((cell2) => cell2.classList.remove("is-drop-target"));
+    });
+  });
+  const schedulable = (e) => {
+    const types = [...e.dataTransfer?.types || []];
+    return types.includes("text/inkdesk-schedule") || types.includes("text/inkdesk-doc");
+  };
+  for (const cell2 of root2.querySelectorAll(".cal-cell[data-cal-date]")) {
+    cell2.addEventListener("dragenter", (e) => {
+      if (!schedulable(e)) return;
+      e.preventDefault();
+      cell2.classList.add("is-drop-target");
+    });
+    cell2.addEventListener("dragover", (e) => {
+      if (!schedulable(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      cell2.classList.add("is-drop-target");
+    });
+    cell2.addEventListener("dragleave", (e) => {
+      if (e.relatedTarget && cell2.contains(e.relatedTarget)) return;
+      cell2.classList.remove("is-drop-target");
+    });
+    cell2.addEventListener("drop", (e) => {
+      if (!schedulable(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cell2.classList.remove("is-drop-target");
+      const dt = e.dataTransfer;
+      const id = dt.getData("text/inkdesk-schedule") || dt.getData("text/inkdesk-doc") || String(dt.getData("text/plain") || "").replace(/^inkdesk-doc:/, "");
+      if (id) on.schedule(id, cell2.dataset.calDate);
+    });
+  }
+  document.removeEventListener("keydown", escapeHandler);
+  escapeHandler = (e) => {
+    if (e.key !== "Escape" || !$(".cal-page")) return;
+    closeMenu();
+    if (!view.selected) return;
+    on.focus(`[data-cal-day="${view.selected}"]`);
+    on.select(null);
+  };
+  document.addEventListener("keydown", escapeHandler);
+  if (view.focus) root2.querySelector(view.focus)?.focus();
+}
+
+// ui/overview.js
+var import_calendar4 = __toESM(require_calendar());
+var avatar2 = (accounts, id, cls) => {
+  const a = accounts.find((x) => x.id === id);
+  return a ? `<span class="${cls}">${accountAvatarHtml(a)}</span>` : "";
+};
+function accountCardHtml(a) {
+  const foot = [
+    a.unscheduled ? `${fmtCount(a.unscheduled)} \u7BC7\u672A\u6392\u671F` : "",
+    a.lastPublished ? `\u4E0A\u6B21\u53D1\u5E03 ${a.lastPublished}` : "\u8FD8\u6CA1\u6709\u53D1\u5E03\u8BB0\u5F55"
+  ].filter(Boolean).join(" \xB7 ");
+  return `<button type="button" class="ov-account" data-cal-account="${esc2(a.id)}"><span class="ov-account-top"><span class="ov-account-avatar">${accountAvatarHtml(a)}</span><span class="ov-account-name">${esc2(a.label)}<em class="ov-mode">${esc2(accountModeLabel(a.mode))}</em></span>${I.chevronRight({ size: 16, className: "ov-go" })}</span><span class="ov-stats"><span><small>\u8349\u7A3F</small><strong>${a.drafts}</strong></span><span><small>\u672C\u6708\u5DF2\u53D1\u5E03</small><strong>${a.monthPublished}</strong></span><span><small>7 \u5929\u5185\u8BA1\u5212</small><strong>${a.upcoming}</strong></span></span><span class="ov-foot">${foot}</span></button>`;
+}
+function rowHtml(r, kind, accounts) {
+  const attr = kind === "draft" ? `data-cal-draft="${esc2(r.id)}"` : `data-cal-published="${esc2(r.path)}"`;
+  return `<button type="button" class="ov-row" ${attr}><span class="ov-date">${Number(r.date.slice(5, 7))}/${r.date.slice(8, 10)}</span><span class="ov-weekday">\u5468${import_calendar4.WEEKDAYS[(0, import_calendar4.weekdayIndex)(r.date)]}</span>${avatar2(accounts, r.account, "cal-avatar")}<span class="ov-title">${esc2(r.title)}</span>${r.overdue ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
+}
+function overviewHtml(model, accounts) {
+  if (!model.accounts.length)
+    return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u603B\u89C8</h1></div></header><section class="dashboard ov-page"><p class="cal-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></section>`;
+  const upcoming = model.upcoming.length ? model.upcoming.map((r) => rowHtml(r, "draft", accounts)).join("") : '<p class="cal-empty">\u63A5\u4E0B\u6765 14 \u5929\u6CA1\u6709\u8BA1\u5212\u53D1\u5E03\u7684\u8349\u7A3F</p>';
+  const recent = model.recent.length ? model.recent.map((r) => rowHtml(r, "published", accounts)).join("") : '<p class="cal-empty">\u8FD8\u6CA1\u6709\u53D1\u5E03\u8BB0\u5F55</p>';
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u603B\u89C8</h1></div></header><section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">\u63A5\u4E0B\u6765 14 \u5929<span class="cal-count">${fmtCount(model.upcoming.length)} \u7BC7\u8BA1\u5212</span><button type="button" class="ghost" data-cal-board>\u67E5\u770B\u6392\u671F\u770B\u677F</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">\u6700\u8FD1\u53D1\u5E03</h3>${recent}</div></div></section>`;
+}
+function mountOverview(root2, { model, accounts, on }) {
+  root2.innerHTML = overviewHtml(model, accounts);
+  root2.onclick = (e) => {
+    const el = e.target.closest(
+      "[data-cal-account], [data-cal-draft], [data-cal-published], [data-cal-board]"
+    );
+    if (!el) return;
+    if (el.hasAttribute("data-cal-account")) return on.account(el.dataset.calAccount);
+    if (el.hasAttribute("data-cal-board")) return on.board();
+    if (el.hasAttribute("data-cal-draft")) return on.openDraft(el.dataset.calDraft);
+    on.openPublished(el.dataset.calPublished);
+  };
+}
+
+// ui/dialog.js
+function promptText(title, opts = {}) {
+  return new Promise((resolve) => {
+    $("#text-prompt-modal")?.remove();
+    const m = document.createElement("div");
+    m.id = "text-prompt-modal";
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog" style="width:min(420px,92vw)"><h2>${esc2(title)}</h2><input id="text-prompt-input" type="text" value="${esc2(opts.value || "")}" placeholder="${esc2(opts.placeholder || "")}" autocomplete="off"><div class="row"><button type="button" id="text-prompt-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="text-prompt-ok">${esc2(opts.okLabel || "\u786E\u5B9A")}</button></div></div>`;
+    document.body.append(m);
+    const input = $("#text-prompt-input");
+    const done = (value) => {
+      m.remove();
+      resolve(value);
+    };
+    $("#text-prompt-cancel").onclick = () => done(null);
+    m.addEventListener("click", (e) => {
+      if (e.target === m) done(null);
+    });
+    const submit = () => {
+      const v = input.value.trim();
+      done(v || null);
+    };
+    $("#text-prompt-ok").onclick = submit;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  });
+}
+function askCreateAccount() {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u65B0\u5EFA\u8D26\u53F7</h2><label class="account-create-field">\u8D26\u53F7\u540D\u79F0<input id="ask-account-name" type="text" value="" placeholder="\u4F8B\u5982\uFF1A\u91D1\u5947_AI" autocomplete="off"></label><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-account-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-account-ok">\u521B\u5EFA</button></div></div>`;
+    document.body.append(m);
+    const input = $("#ask-account-name");
+    input?.focus();
+    const syncCards = () => {
+      m.querySelectorAll(".account-mode-card").forEach((card) => {
+        const on = card.querySelector("input")?.checked;
+        card.classList.toggle("is-selected", !!on);
+      });
+    };
+    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
+      r.addEventListener("change", syncCards);
+    });
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#ask-account-cancel").onclick = () => done(null);
+    const submit = () => {
+      const name = input.value.trim();
+      if (!name) return;
+      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
+      done({ name, mode });
+    };
+    $("#ask-account-ok").onclick = submit;
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+  });
+}
+function askAccountMode() {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u9009\u62E9\u8D26\u53F7\u6A21\u5F0F</h2><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-mode-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-mode-ok">\u7EE7\u7EED</button></div></div>`;
+    document.body.append(m);
+    const syncCards = () => {
+      m.querySelectorAll(".account-mode-card").forEach((card) => {
+        const on = card.querySelector("input")?.checked;
+        card.classList.toggle("is-selected", !!on);
+      });
+    };
+    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
+      r.addEventListener("change", syncCards);
+    });
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#ask-mode-cancel").onclick = () => done(null);
+    $("#ask-mode-ok").onclick = () => {
+      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
+      done(mode);
+    };
+    m.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+  });
+}
+function askConfirm(title, message) {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog"><h2>${esc2(title)}</h2><p>${esc2(message)}</p><div class="row"><button type="button" id="ask-confirm-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-confirm-ok">\u786E\u5B9A</button></div></div>`;
+    document.body.append(m);
+    $("#ask-confirm-cancel").onclick = () => {
+      m.remove();
+      resolve(false);
+    };
+    $("#ask-confirm-ok").onclick = () => {
+      m.remove();
+      resolve(true);
+    };
+  });
+}
+function askPublish({ title, date, syncGroup = null }) {
+  return new Promise((resolve) => {
+    $("#publish-modal")?.remove();
+    const name = String(title || "");
+    const head = name ? `\u53D1\u5E03\u300C${esc2(name.length > 40 ? name.slice(0, 40) + "\u2026" : name)}\u300D\uFF1F` : "\u53D1\u5E03\u8FD9\u7BC7\u6587\u7AE0\uFF1F";
+    const m = document.createElement("div");
+    m.id = "publish-modal";
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog publish-dialog"><h2>${head}</h2><p>\u53D1\u5E03\u540E\u6587\u7AE0\u53D8\u4E3A\u5DF2\u53D1\u5E03\uFF0C\u53EF\u968F\u65F6\u79FB\u56DE\u8349\u7A3F\u3002</p><label class="publish-date-field">\u53D1\u5E03\u65E5\u671F<input id="publish-date" type="date" value="${esc2(date)}"></label>${syncGroup ? `<p class="publish-sync-note">\u53D1\u5E03\u540E\u540C\u6B65\u5230\u5206\u7EC4\u300C${esc2(syncGroup)}\u300D\u7684\u6587\u4EF6\u5939</p>` : ""}<div class="row"><button type="button" id="publish-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="publish-ok">\u53D1\u5E03</button></div></div>`;
+    document.body.append(m);
+    const input = $("#publish-date");
+    const ok = $("#publish-ok");
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#publish-cancel").onclick = () => done(null);
+    m.addEventListener("click", (e) => {
+      if (e.target === m) done(null);
+    });
+    ok.onclick = () => input.value && done({ date: input.value });
+    const sync2 = () => {
+      ok.disabled = !input.value;
+    };
+    input.addEventListener("input", sync2);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        ok.onclick();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    sync2();
+  });
+}
+
+// store/doc-store.js
+function createDocStore(deps) {
+  let saveTimer = 0;
+  const store = {
+    saveConflict: false,
+    async persist() {
+      clearTimeout(saveTimer);
+      if (deps.isReviewDemo()) {
+        deps.setSavedStatus("\u6F14\u793A\u4E2D \xB7 \u4E0D\u4FDD\u5B58");
+        deps.setDirty(false);
+        return true;
+      }
+      if (store.saveConflict) return false;
+      const state2 = deps.getState();
+      try {
+        const before = JSON.stringify(state2);
+        await deps.api("save", state2);
+        if (before === JSON.stringify(state2)) deps.setDirty(false);
+        deps.setSavedStatus("");
+        return true;
+      } catch (e) {
+        const msg = e && e.message || String(e);
+        if (/外部修改|外部移动|草稿已在外部/.test(msg)) {
+          deps.onExternalConflict(msg);
+          return false;
+        }
+        deps.toast("\u4FDD\u5B58\u5931\u8D25\uFF1A" + msg);
+        return false;
+      }
+    },
+    /** 内容变化：刷新侧栏卡片，标记 dirty，500ms 防抖保存 */
+    markChanged(delay = 500) {
+      const current2 = deps.getCurrent();
+      const card = current2 && deps.queryCard(current2.id);
+      if (card) {
+        card.querySelector("span").textContent = current2.title;
+        card.querySelector("small").textContent = (/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN") + " \xB7 " + current2.body.length + " \u5B57";
+      }
+      deps.setDirty(true);
+      if (current2) current2.updated = (/* @__PURE__ */ new Date()).toISOString();
+      deps.setSavedStatus("\u4FDD\u5B58\u4E2D\u2026");
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => store.persist(), delay);
+    },
+    /** 延迟触发一次保存（审阅流程用），会取消已排队的防抖 */
+    deferPersist(delay = 500) {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => store.persist(), delay);
+    },
+    cancelPending() {
+      clearTimeout(saveTimer);
+    }
+  };
+  return store;
+}
+
+// ui/perf.js
+var marks = /* @__PURE__ */ new Map();
+function enabled() {
+  try {
+    return typeof performance !== "undefined" && typeof localStorage !== "undefined" && localStorage.getItem("inkdesk:perf") !== "0";
+  } catch {
+    return typeof performance !== "undefined";
+  }
+}
+function perfStart(name) {
+  if (!enabled()) return 0;
+  const t = performance.now();
+  marks.set(name, t);
+  try {
+    performance.mark(`inkdesk:${name}:start`);
+  } catch {
+  }
+  return t;
+}
+function perfEnd(name) {
+  if (!enabled()) return 0;
+  const t0 = marks.get(name) ?? 0;
+  const dt = performance.now() - t0;
+  marks.delete(name);
+  try {
+    performance.mark(`inkdesk:${name}:end`);
+    performance.measure(`inkdesk:${name}`, `inkdesk:${name}:start`, `inkdesk:${name}:end`);
+  } catch {
+  }
+  try {
+    const g = window.__inkdeskPerf = window.__inkdeskPerf || {};
+    const arr = g[name] = g[name] || [];
+    arr.push(Math.round(dt * 10) / 10);
+    if (arr.length > 50) arr.shift();
+  } catch {
+  }
+  return dt;
+}
+function time(name, fn, ...args) {
+  perfStart(name);
+  try {
+    return fn(...args);
+  } finally {
+    perfEnd(name);
+  }
+}
+
+// ui/materials-meta.js
+function formatJsonPreview(text) {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text || "";
+  }
+}
+function inferMaterialKind(name) {
+  const ext = String(name || "").split(".").pop().toLowerCase();
+  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
+  if (["md", "markdown"].includes(ext)) return "markdown";
+  if (["html", "htm"].includes(ext)) return "html";
+  if (ext === "json") return "json";
+  if (["txt", "csv", "yaml", "yml", "log", "tsv", "xml"].includes(ext))
+    return "text";
+  return "binary";
+}
+function uint8ToBase64(buf) {
+  let s = "";
+  const step = 32768;
+  for (let i = 0; i < buf.length; i += step) {
+    s += String.fromCharCode(...buf.subarray(i, i + step));
+  }
+  return btoa(s);
+}
+
+// services/backup-plan.js
+function resolveBackupPlan(st, { paths, account: account2, preview, label: labelOpt }) {
+  const list2 = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
+  if (!list2.length) return null;
+  const first2 = list2[0];
+  const accountId = (st.archives || []).find((a) => a.path === first2)?.account || first2.split("/")[0] || account2;
+  const groups = [...new Set(list2.map((rel) => publishedGroup(st, rel) || ""))];
+  const singleGroup = groups.length === 1 ? groups[0] || null : null;
+  const mixedGroups = groups.length > 1;
+  const defaultPath = singleGroup ? backupPathFor(st, singleGroup, accountId) : "";
+  const perPathDefaults = list2.map((rel) => ({
+    rel,
+    group: publishedGroup(st, rel),
+    dest: backupPathFor(st, publishedGroup(st, rel), accountId)
+  }));
+  const allHaveDefault = perPathDefaults.every((x) => x.dest);
+  const titleOf = (rel) => preview?.path === rel ? preview.title : (st.archives || []).find((a) => a.path === rel)?.title || rel.split("/").pop().replace(/\.md$/, "") || "\u6587\u7AE0";
+  const label = typeof labelOpt === "string" && labelOpt.trim() ? labelOpt.trim() : list2.length === 1 ? `\u300C${titleOf(first2)}\u300D` : `\u9009\u4E2D\u7684 ${list2.length} \u7BC7\u6587\u7AE0`;
+  const rememberTarget = singleGroup ? `\u5206\u7EC4\u300C${singleGroup}\u300D` : mixedGroups ? "\uFF08\u591A\u5206\u7EC4\u65F6\u8BF7\u5206\u522B\u8BBE\u7F6E\uFF09" : "\u8BE5\u8D26\u53F7";
+  const defaultHint = mixedGroups ? allHaveDefault ? "\u5404\u5206\u7EC4\u5DF2\u914D\u7F6E\u9ED8\u8BA4\u8DEF\u5F84\uFF0C\u53EF\u6309\u5206\u7EC4\u5206\u522B\u540C\u6B65" : "\u9009\u4E2D\u6587\u7AE0\u5206\u7EC4\u4E0D\u540C\u6216\u672A\u914D\u7F6E\u8DEF\u5F84\uFF0C\u8BF7\u9009\u62E9\u7EDF\u4E00\u8DEF\u5F84\uFF0C\u6216\u5148\u8BBE\u7F6E\u5206\u7EC4" : defaultPath ? defaultPath : singleGroup ? `\u5206\u7EC4\u300C${singleGroup}\u300D\u672A\u8BBE\u7F6E\uFF08\u53EF\u5728\u8BBE\u7F6E \xB7 \u5206\u7EC4\u4E2D\u914D\u7F6E\uFF09` : "\u672A\u8BBE\u7F6E\uFF08\u53EF\u5148\u4E3A\u6587\u7AE0\u6307\u5B9A\u5206\u7EC4\uFF0C\u6216\u5728\u8BBE\u7F6E \xB7 \u8D26\u53F7\u4E2D\u914D\u7F6E\uFF09";
+  return {
+    list: list2,
+    accountId,
+    groups,
+    singleGroup,
+    mixedGroups,
+    defaultPath,
+    perPathDefaults,
+    allHaveDefault,
+    label,
+    rememberTarget,
+    defaultHint
+  };
+}
+
 // ui/publish.js
 async function publishHTMLInner(md, opts = {}) {
   const sans = WECHAT_SANS_PUBLISH;
@@ -31082,6 +32362,18 @@ async function publishHTMLInner(md, opts = {}) {
   });
   return `<section style="font-family:${sans};font-size:15px;line-height:1.75;color:#111;padding:8px;max-width:768px;">${d.body.innerHTML}</section>`;
 }
+function pushedDraftMessage(result) {
+  let images = "";
+  if (result?.imageCount) {
+    images = `\uFF08\u4E0A\u4F20 ${fmtCount(result.imageCount)} \u5F20\u56FE`;
+    if (result.gifCount)
+      images += `\uFF0C\u5176\u4E2D ${fmtCount(result.gifCount)} \u5F20\u52A8\u56FE`;
+    if (result.gifFailed)
+      images += result.gifCount ? `\uFF0C${fmtCount(result.gifFailed)} \u5F20\u4E0A\u4F20\u5931\u8D25\u3001\u5DF2\u6539\u4E3A\u9759\u6001\u56FE` : `\uFF0C\u5176\u4E2D ${fmtCount(result.gifFailed)} \u5F20\u52A8\u56FE\u4E0A\u4F20\u5931\u8D25\u3001\u5DF2\u6539\u4E3A\u9759\u6001\u56FE`;
+    images += "\uFF09";
+  }
+  return `\u5DF2\u63A8\u9001\u5230\u8349\u7A3F\u7BB1\u300C${result?.title || ""}\u300D${images}`;
+}
 
 // ui/import-match.js
 function showUnmatchedMatcher(preview) {
@@ -31132,7 +32424,7 @@ function showUnmatchedMatcher(preview) {
     };
     const m = document.createElement("div");
     m.className = "modal";
-    m.innerHTML = `<div class="dialog import-dialog"><div class="row"><h2>\u672A\u80FD\u81EA\u52A8\u5339\u914D\u7684\u7B14\u8BB0</h2><button type="button" id="close-unmatched">\u5173\u95ED</button></div><p>\u5DF2\u6309\u76F8\u4F3C\u5EA6\u7ED9\u51FA\u5EFA\u8BAE\uFF1B\u5217\u8868\u9ED8\u8BA4\u8FD1\u534A\u5E74\uFF0C\u4E5F\u53EF\u641C\u7D22\u5168\u90E8\u5F52\u6863\u3002</p>${preview.unmatched.map(
+    m.innerHTML = `<div class="dialog import-dialog"><div class="row"><h2>\u672A\u80FD\u81EA\u52A8\u5339\u914D\u7684\u7B14\u8BB0</h2><button type="button" id="close-unmatched">\u5173\u95ED</button></div><p>\u5DF2\u6309\u76F8\u4F3C\u5EA6\u7ED9\u51FA\u5EFA\u8BAE\uFF1B\u5217\u8868\u9ED8\u8BA4\u8FD1\u534A\u5E74\uFF0C\u4E5F\u53EF\u641C\u7D22\u5168\u90E8\u5DF2\u53D1\u5E03\u6587\u7AE0\u3002</p>${preview.unmatched.map(
       (u) => `<div class="match-row" data-index="${u.index}"><p><strong>${esc2(u.row.title)}</strong>${u.row["\u9996\u6B21\u53D1\u5E03\u65F6\u95F4"] ? `<small>${esc2(u.row["\u9996\u6B21\u53D1\u5E03\u65F6\u95F4"])}</small>` : ""}</p><input class="match-search" type="search" placeholder="\u641C\u7D22\u5F52\u6863\u6587\u7AE0\u2026"><select class="match-pick" aria-label="\u5339\u914D\u5F52\u6863">${optionsHtml(u)}</select></div>`
     ).join(
       ""
@@ -31191,7 +32483,7 @@ function materialPreviewCardHTML(r, opts = {}) {
     body = `<div class="mat-preview-placeholder">${esc2((r.name.split(".").pop() || "FILE").toUpperCase())}</div>`;
   }
   const refCount = Number(r.refCount) || 0;
-  const refBadge = opts.showRefCount ? `<span class="mat-preview-refs" title="\u88AB ${refCount} \u7BC7\u6587\u7AE0\u5F15\u7528">${I.link({ size: 12 })}<em>${refCount}</em></span>` : "";
+  const refBadge = opts.showRefCount ? `<span class="mat-preview-refs" title="\u88AB ${fmtCount(refCount)} \u7BC7\u6587\u7AE0\u5F15\u7528">${I.link({ size: 12 })}<em>${fmtCount(refCount)}</em></span>` : "";
   return `<article class="material-card material-preview-card" data-material="${r.id}" title="${esc2(r.name)}"><button type="button" class="card-open" data-ref-preview="${r.id}" aria-label="${esc2(r.name)}"><div class="mat-preview-frame">${body}</div><span class="mat-preview-name">${esc2(r.name)}</span>${refBadge}</button></article>`;
 }
 function materialDrawerBodyHTML(r) {
@@ -31212,6 +32504,91 @@ function materialDrawerBodyHTML(r) {
   if (kind === "text")
     return `<pre id="reference-text" class="material-preview is-code">${esc2(text)}</pre>`;
   return `<p class="muted">\u5DF2\u4FDD\u7559\u539F\u6587\u4EF6\uFF0C\u5F53\u524D\u683C\u5F0F\u6682\u4E0D\u652F\u6301\u5185\u5D4C\u9884\u89C8\u3002</p><pre id="reference-text" class="material-preview is-code">${esc2(text)}</pre>`;
+}
+function segCountHtml(n) {
+  return n == null ? "" : `<span class="seg-count">${n}</span>`;
+}
+function setSegCount(button, n) {
+  button.querySelector(".seg-count")?.remove();
+  button.insertAdjacentHTML("beforeend", segCountHtml(n));
+}
+function libraryHtml({
+  tab: tab2,
+  images,
+  drafts,
+  imageFilter,
+  fileFilter,
+  fileCount,
+  hasUploadTarget
+}) {
+  const titles = [];
+  for (const it of images)
+    for (const t of it.articles) if (!titles.includes(t)) titles.push(t);
+  const isImages = tab2 === "images";
+  const seg = (key, label, n) => `<button type="button" class="${tab2 === key ? "active" : ""}" data-lib-tab="${key}" aria-pressed="${tab2 === key}">${label}${segCountHtml(n)}</button>`;
+  const options2 = isImages ? [["", "\u5168\u90E8\u914D\u56FE"], ...titles.map((t) => [t, t])] : [["all", "\u5168\u90E8\u7D20\u6750"], ...drafts.map((d) => [d.id, d.title])];
+  const value = isImages ? imageFilter : fileFilter;
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7D20\u6750\u5E93</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="\u7D20\u6750\u5E93\u5206\u680F">${seg("images", "\u914D\u56FE", images.length)}${seg("files", "\u7D20\u6750", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "\u6309\u6587\u7AE0\u7B5B\u9009\u914D\u56FE" : "\u6309\u6587\u7AE0\u7B5B\u9009\u7D20\u6750"}">${options2.map(([v, label], i) => `<option value="${esc2(v)}"${i > 0 && v === value ? " selected" : ""}>${esc2(label)}</option>`).join("")}</select>${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} \u4E0A\u4F20\u7D20\u6750</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
+}
+function libraryNoticeHtml(text, opts = {}) {
+  return `<div class="empty-state">${opts.image ? '<img src="assets/empty-materials.png" alt="" class="empty-state-img">' : ""}<p class="empty-state-text">${esc2(text)}</p>${opts.retry ? '<button type="button" class="ghost" data-lib-retry>\u91CD\u8BD5</button>' : ""}</div>`;
+}
+function drawMaterialCards(root2, rows) {
+  root2.innerHTML = rows.map((r) => materialPreviewCardHTML(r, { showRefCount: true })).join("") || libraryNoticeHtml("\u8FD8\u6CA1\u6709\u4E0A\u4F20\u7D20\u6750", { image: true });
+}
+function bindMaterialCards(root2, on) {
+  root2.querySelectorAll("[data-ref-preview]").forEach(
+    (b) => b.onclick = () => on.preview(b.dataset.refPreview)
+  );
+  root2.querySelectorAll("[data-material]").forEach((card) => {
+    card.oncontextmenu = (e) => {
+      e.preventDefault();
+      on.menu(card.dataset.material, e.clientX, e.clientY);
+    };
+  });
+}
+function filteredFiles(list2, articleId) {
+  return articleId === "all" ? list2 : list2.filter((m) => (m.usedBy || []).some((u) => u.id === articleId));
+}
+async function drawLibraryFiles(root2, list2, deps) {
+  const rows = await Promise.all(
+    filteredFiles(list2, deps.articleId).map(deps.hydrate)
+  );
+  drawMaterialCards(root2, rows);
+  bindMaterialCards(root2, deps.on);
+}
+function fileMenuItems(target, actions) {
+  const items = [
+    { label: "\u5220\u9664\u7D20\u6750", danger: true, run: () => actions.remove(target.id) }
+  ];
+  if (target.linkTo)
+    items.unshift({
+      label: "\u5173\u8054\u5230\u5F53\u524D\u7B5B\u9009\u6587\u7AE0",
+      run: () => actions.link(target.id, target.linkTo)
+    });
+  return items;
+}
+function bindLibraryHeader(root2, on) {
+  root2.querySelectorAll("[data-lib-tab]").forEach((b) => {
+    b.onclick = () => {
+      if (b.getAttribute("aria-pressed") !== "true") on.tab(b.dataset.libTab);
+    };
+  });
+  root2.querySelector("#library-filter").onchange = (e) => on.filter(e.target.value);
+}
+function bindLibraryUpload(button, run3) {
+  button.onclick = async () => {
+    button.disabled = true;
+    button.textContent = "\u4E0A\u4F20\u4E2D\u2026";
+    try {
+      await run3();
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.innerHTML = `${I.upload()} \u4E0A\u4F20\u7D20\u6750`;
+      }
+    }
+  };
 }
 
 // ui/gallery.js
@@ -31274,13 +32651,38 @@ function galleryImages(st, account2) {
 function galleryCardHTML(item, index) {
   const src = assetUrl(item.src);
   const from2 = item.articles[0] || "";
-  const more = item.articles.length > 1 ? ` \u7B49 ${item.articles.length} \u7BC7` : "";
-  return `<article class="gallery-card"><img class="gallery-img" src="${esc2(src)}" alt="${esc2(item.name)}" title="${esc2(item.name)}" loading="lazy"><div class="gallery-overlay"><button type="button" class="gallery-copy" data-gallery-copy="${index}" title="\u590D\u5236\u56FE\u7247" aria-label="\u590D\u5236\u56FE\u7247">${I.copy({ size: 16 })}</button><span class="gallery-from">\u6765\u81EA\u300A${esc2(from2)}\u300B${esc2(more)}</span></div></article>`;
+  const more = item.articles.length > 1 ? ` \u7B49 ${fmtCount(item.articles.length)} \u7BC7` : "";
+  return `<article class="gallery-card"><img class="gallery-img" src="${esc2(src)}" alt="${esc2(item.name)}" title="${esc2(item.name)}" loading="lazy"><div class="gallery-overlay"><button type="button" class="gallery-copy" data-gallery-copy="${index}" title="\u590D\u5236\u914D\u56FE" aria-label="\u590D\u5236\u914D\u56FE">${I.copy({ size: 16 })}</button><span class="gallery-from">\u6765\u81EA\u300A${esc2(from2)}\u300B${esc2(more)}</span></div></article>`;
 }
 function galleryGridHTML(items) {
   if (!items.length)
-    return '<div class="empty-state"><img src="assets/empty-materials.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8FD8\u6CA1\u6709\u5D4C\u5165\u56FE\u7247</p></div>';
+    return '<div class="empty-state"><img src="assets/empty-materials.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u6587\u7AE0\u91CC\u8FD8\u6CA1\u6709\u914D\u56FE</p></div>';
   return items.map((it, i) => galleryCardHTML(it, i)).join("");
+}
+function bindGalleryCopy(root2, items, deps) {
+  const { api: api2, toast: toast2, assetUrl: assetUrl2 } = deps;
+  root2.querySelectorAll("[data-gallery-copy]").forEach((b) => {
+    b.onclick = async () => {
+      const item = items[+b.dataset.galleryCopy];
+      if (!item) return;
+      b.disabled = true;
+      try {
+        const blob = await (await fetch(assetUrl2(item.src))).blob();
+        await api2("copy", {
+          text: `![\u56FE\u7247](${item.src})`,
+          image: {
+            bytes: new Uint8Array(await blob.arrayBuffer()),
+            type: blob.type || "image/png"
+          }
+        });
+        toast2("\u5DF2\u590D\u5236\u914D\u56FE");
+      } catch (e) {
+        toastError(e, "\u590D\u5236\u5931\u8D25");
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
+    };
+  });
 }
 
 // ui/conversation.js
@@ -31295,253 +32697,6 @@ function conversation(doc3) {
   let c = doc3.conversations.find((c2) => c2.id === doc3.activeConversationId) || doc3.conversations[0];
   doc3.activeConversationId = c.id;
   return c;
-}
-
-// assets/agents/providers-catalog.json
-var providers_catalog_default = { source: "https://models.dev/api.json", popular: ["opencode-go", "anthropic", "openai", "openrouter", "deepseek", "zhipuai-coding-plan"], custom: { id: "_custom", name: "\u81EA\u5B9A\u4E49 OpenAI \u517C\u5BB9\u63D0\u4F9B\u5546" }, providers: [{ id: "302ai", name: "302.AI", api: "https://api.302.ai/v1", family: "openai", env: ["302AI_API_KEY"], models: ["grok-4-1-fast-reasoning", "glm-4.6v", "gpt-5.4", "glm-4.5", "claude-haiku-4-5", "qwen3.7-max", "gemini-3.1-flash-image-preview", "grok-4.7"], popular: false }, { id: "abacus", name: "Abacus", api: "https://routellm.abacus.ai/v1", family: "openai", env: ["ABACUS_API_KEY"], models: ["gpt-5.4", "grok-4-1-fast-non-reasoning", "qwen3.7-max", "gemini-3.1-flash-image-preview", "gpt-5.4-nano", "gpt-5.2-codex", "gpt-5.1-codex", "gemini-2.5-flash-image"], popular: false }, { id: "abliteration-ai", name: "abliteration.ai", api: "https://api.abliteration.ai/v1", family: "openai", env: ["ABLIT_KEY"], models: ["abliterated-model-large-v2", "abliterated-model", "abliterated-model-large"], popular: false }, { id: "above", name: "above.dev", api: "https://api.above.dev/v1", family: "openai", env: ["ABOVE_API_KEY"], models: ["mimo-v2.6-pro", "glm-5.3-flash", "glm-5.2-fast", "qwen3.8-max", "deepseek-v4.1-flash", "mimo-v2.6-pro-ultraspeed", "mimo-v2.6-flash", "glm-5.2"], popular: false }, { id: "agentrouter", name: "AgentRouter", api: "https://agentrouter.org/v1", family: "openai", env: ["AGENTROUTER_API_KEY"], models: ["claude-opus-5", "claude-opus-4-8", "glm-5.3", "gpt-5.6-sol", "deepseek-v4-flash"], popular: false }, { id: "agnes", name: "Agnes AI", api: "https://apihub.agnes-ai.com/v1", family: "openai", env: ["AGNES_API_KEY"], models: ["agnes-2.5-pro-alpha", "agnes-2.0-flash", "agnes-2.5-flash"], popular: false }, { id: "ai-router", name: "AI-ROUTER", api: "https://api.ai-router.dev/v1", family: "openai", env: ["AI_ROUTER_API_KEY"], models: ["gpt-5.4", "gpt-5.6-luna", "gpt-5.5", "gpt-5.6-terra", "gpt-5.6-sol"], popular: false }, { id: "aiand", name: "ai&", api: "https://api.aiand.com/v1", family: "openai", env: ["AIAND_API_KEY"], models: ["motif-technologies/motif-3", "google/gemma-4-31b-it", "deepseek-ai/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4-pro", "deepseek-ai/deepseek-v4-flash", "moonshotai/kimi-k3", "moonshotai/kimi-k2.7-code", "zai-org/glm-5.3-flash"], popular: false }, { id: "ai21", name: "AI21 Labs", api: "https://api.ai21.com/studio/v1", family: "openai", env: ["AI21_API_KEY"], models: ["jamba-large", "jamba-mini"], popular: false }, { id: "ainetcafe", name: "ainetcafe", api: "https://microquickjs.com/v1", family: "openai", env: ["AINETCAFE_API_KEY"], models: ["Kimi-K3"], popular: false }, { id: "aixy", name: "Aixy", api: "https://api.aixy-gateway.com/v1", family: "openai", env: ["AIXY_API_KEY"], models: ["openai/gpt-4.1-mini"], popular: false }, { id: "aki-io", name: "AKI.IO", api: "https://aki.io/v1", family: "openai", env: ["AKI_IO_API_KEY"], models: ["qwen3.8-27b", "deepseek-v4-flash-0731-284b", "qwen3.6-35b", "glm5.3-754b", "mistral4-119b", "gpt-oss-120b", "gemma4-26b"], popular: false }, { id: "alibaba", name: "Alibaba", api: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["DASHSCOPE_API_KEY"], models: ["qwen-flash", "qwen3.5-flash", "qwen3.7-max", "qwen2-5-32b-instruct", "qwq-plus", "qwen2-5-vl-72b-instruct", "qwen3-vl-plus", "qwen3.5-27b"], popular: false }, { id: "alibaba-cn", name: "Alibaba (China)", api: "https://dashscope.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["DASHSCOPE_API_KEY"], models: ["qwen-flash", "qwen3.5-flash", "qwen2-5-coder-32b-instruct", "deepseek-v3-2-exp", "deepseek-r1-distill-qwen-14b", "qwen-math-plus", "qwen-deep-research", "qwen3.7-max"], popular: false }, { id: "alibaba-coding-plan", name: "Alibaba Coding Plan", api: "https://coding-intl.dashscope.aliyuncs.com/v1", family: "openai", env: ["ALIBABA_CODING_PLAN_API_KEY"], models: ["qwen3-coder-next", "qwen3.5-plus", "glm-5", "kimi-k2.5", "qwen3-max-2026-01-23", "qwen3-coder-plus", "MiniMax-M2.5", "glm-4.7"], popular: false }, { id: "alibaba-coding-plan-cn", name: "Alibaba Coding Plan (China)", api: "https://coding.dashscope.aliyuncs.com/v1", family: "openai", env: ["ALIBABA_CODING_PLAN_API_KEY"], models: ["qwen3-coder-next", "qwen3.5-plus", "glm-5", "kimi-k2.5", "qwen3-max-2026-01-23", "qwen3-coder-plus", "MiniMax-M2.5", "glm-4.7"], popular: false }, { id: "alibaba-token-plan", name: "Alibaba Token Plan", api: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["ALIBABA_TOKEN_PLAN_API_KEY"], models: ["happyhorse-1.1-r2v", "qwen3.7-max", "deepseek-v4-flash-0731", "qwen3.8-max", "happyhorse-1.1-t2v", "qwen-image-2.0", "glm-5", "deepseek-v4.1-flash"], popular: false }, { id: "alibaba-token-plan-cn", name: "Alibaba Token Plan (China)", api: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", family: "openai", env: ["ALIBABA_TOKEN_PLAN_API_KEY"], models: ["happyhorse-1.1-r2v", "qwen3.7-max", "deepseek-v4-flash-0731", "qwen3.8-max", "happyhorse-1.1-t2v", "qwen-image-2.0", "glm-5", "deepseek-v4.1-flash"], popular: false }, { id: "ambient", name: "Ambient", api: "https://api.ambient.xyz/v1", family: "openai", env: ["AMBIENT_API_KEY"], models: ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4-flash", "z-ai/glm-5.2", "ambient/large", "moonshotai/kimi-k2.6", "moonshotai/kimi-k2.7-code", "zai-org/GLM-5.2-FP8", "zai-org/GLM-5.1-FP8"], popular: false }, { id: "amd", name: "AMD", api: "https://developer.amd.com.cn/radeon/api/v1", family: "openai", env: ["AMD_API_KEY"], models: ["Qwen3.8-27B", "DeepSeek-V4.1-Flash", "DeepSeek-V4-Flash", "Qwen3.8-Flash-Next", "MiniCPM5-2B", "DeepSeek-V4-Flash-Vision-Exp"], popular: false }, { id: "anthropic", name: "Anthropic", api: "https://api.anthropic.com", family: "anthropic", env: ["ANTHROPIC_API_KEY"], models: ["claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-4-5-20251101", "claude-opus-5", "claude-fable-5"], popular: true }, { id: "anyapi", name: "AnyAPI", api: "https://api.anyapi.ai/v1", family: "openai", env: ["ANYAPI_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-7", "cohere/command-r-plus-08-2024", "deepseek/deepseek-chat", "deepseek/deepseek-r1"], popular: false }, { id: "arcee", name: "Arcee", api: "https://api.arcee.ai/api/v1", family: "openai", env: ["ARCEE_API_KEY"], models: ["trinity-large-thinking", "deepseek/deepseek-v4-pro-0813", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash-latest", "thinkingmachines/inkling-small", "moonshotai/kimi-k3", "zai-org/glm-5.2"], popular: false }, { id: "atomic-chat", name: "Atomic Chat", api: "http://127.0.0.1:1337/v1", family: "openai", env: ["ATOMIC_CHAT_API_KEY"], models: ["gemma-4-E4B-it-MLX-4bit", "Meta-Llama-3_1-8B-Instruct-GGUF", "Qwen3_5-9B-Q4_K_M", "gemma-4-E4B-it-IQ4_XS", "Qwen3_5-9B-MLX-4bit"], popular: false }, { id: "auriko", name: "Auriko", api: "https://api.auriko.ai/v1", family: "openai", env: ["AURIKO_API_KEY"], models: ["qwen-3.6-plus", "minimax-m2-7-highspeed", "kimi-k2.6", "grok-4.3", "gemini-3.1-pro-preview", "kimi-k2.5", "gemini-2.5-pro", "gemini-2.5-flash"], popular: false }, { id: "bailing", name: "Bailing", api: "https://api.tbox.cn/api/llm/v1", family: "openai", env: ["BAILING_API_TOKEN"], models: ["Ring-1T", "Ling-1T"], popular: false }, { id: "baseten", name: "Baseten", api: "https://inference.baseten.co/v1", family: "openai", env: ["BASETEN_API_KEY"], models: ["thinkingmachines/inkling-small", "thinkingmachines/inkling", "deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4.1-Flash-Fast", "deepseek-ai/DeepSeek-V4-Pro"], popular: false }, { id: "bee", name: "Bee by HEOSSI", api: "https://api.bee.heossi.com/bee", family: "openai", env: ["BEE_API_KEY"], models: ["bee-buzz", "bee-swarm", "bee-comb", "bee-hive", "bee-brood", "bee-cell"], popular: false }, { id: "berget", name: "Berget.AI", api: "https://api.berget.ai/v1", family: "openai", env: ["BERGET_API_KEY"], models: ["google/gemma-4-31B-it", "Qwen/Qwen3.8-27B-FP8", "mistralai/Mistral-Small-3.2-24B-Instruct-2506", "moonshotai/Kimi-K3", "zai-org/GLM-5.2", "zai-org/GLM-5.3-Flash"], popular: false }, { id: "blueclaw", name: "Blue Claw", api: "https://openai.blueclaw.network/v1", family: "openai", env: ["BLUECLAW_API_KEY"], models: ["Qwen3.6-27B", "Qwen/Qwen3.6-35B-A3B-FP8"], popular: false }, { id: "bothub", name: "Bothub", api: "https://openai.bothub.ru/v1", family: "openai", env: ["BOTHUB_API_KEY"], models: ["gemma-4-31b-it:free", "glm-5.3-flash", "deepseek-v4-flash-0731", "nemotron-3-ultra-550b-a55b:free", "deepseek-v4-pro-0813", "gpt-5.6-luna", "muse-spark-1.3-contributor", "glm-5.3"], popular: false }, { id: "hyper", name: "Charm Hyper", api: "https://hyper.charm.land/v1", family: "openai", env: ["HYPER_API_KEY"], models: ["qwen3.7-max", "qwen3.8-27b", "qwen3.8-2.4t-a95b", "glm-5.3-flash", "deepseek-v4-flash-0731", "qwen3.8-max", "kimi-k3", "deepseek-v4.1-flash"], popular: false }, { id: "chutes", name: "Chutes", api: "https://llm.chutes.ai/v1", family: "openai", env: ["CHUTES_API_KEY"], models: ["Nemotron-3-Nano-Omni-30B-TEE", "unsloth/Mistral-Nemo-Instruct-2407-TEE", "google/gemma-4-31B-turbo-TEE", "Qwen/Qwen3-32B-TEE", "Qwen/Qwen3.6-27B-TEE", "Qwen/Qwen3-235B-A22B-Thinking-2507-TEE", "Qwen/Qwen3.8-27B-TEE", "Qwen/Qwen3.5-397B-A17B-TEE"], popular: false }, { id: "clarifai", name: "Clarifai", api: "https://api.clarifai.com/v2/ext/openai/v1", family: "openai", env: ["CLARIFAI_PAT"], models: ["minimaxai/chat-completion/models/MiniMax-M2_5-high-throughput", "clarifai/main/models/mm-poly-8b", "deepseek-ai/deepseek-ocr/models/DeepSeek-OCR", "mistralai/completion/models/Ministral-3-3B-Reasoning-2512", "mistralai/completion/models/Ministral-3-14B-Reasoning-2512", "moonshotai/chat-completion/models/Kimi-K2_6", "arcee_ai/AFM/models/trinity-mini", "qwen/qwenCoder/models/Qwen3-Coder-30B-A3B-Instruct"], popular: false }, { id: "claudinio", name: "Claudinio", api: "https://api.claudin.io/v1", family: "openai", env: ["CLAUDINIO_API_KEY"], models: ["claudinio", "claudius"], popular: false }, { id: "cline-pass", name: "ClinePass", api: "https://api.cline.bot/api/v1", family: "openai", env: ["CLINE_API_KEY"], models: ["cline-pass/mimo-v2.6-pro", "cline-pass/qwen3.7-max", "cline-pass/mimo-v2.5", "cline-pass/glm-5.3-flash", "cline-pass/qwen3.8-max", "cline-pass/kimi-k3", "cline-pass/deepseek-v4.1-flash", "cline-pass/kimi-k2.6"], popular: false }, { id: "cloudferro-sherlock", name: "CloudFerro Sherlock", api: "https://api-sherlock.cloudferro.com/openai/v1/", family: "openai", env: ["CLOUDFERRO_SHERLOCK_API_KEY"], models: ["meta-llama/Llama-3.3-70B-Instruct", "MiniMaxAI/MiniMax-M2.5", "openai/gpt-oss-120b", "speakleash/Bielik-11B-v2.6-Instruct", "speakleash/Bielik-11B-v3.0-Instruct"], popular: false }, { id: "coralbricks", name: "CoralBricks", api: "https://inference.coralbricks.ai/v1", family: "openai", env: ["CORAL_API_KEY"], models: ["glm-5.3-fp4", "glm-5.3-flash-fp4", "deepseek-v4.1-flash-fast-fp4"], popular: false }, { id: "wandb", name: "CoreWeave", api: "https://api.inference.wandb.ai/v1", family: "openai", env: ["WANDB_API_KEY"], models: ["JetBrains/Mellum2-12B-A2.5B-Instruct", "meta-llama/Llama-3.1-70B-Instruct", "meta-llama/Llama-3.1-8B-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "google/gemma-4-31B-it", "google/gemma-4-26B-A4B-it", "Qwen/Qwen3.8-27B", "Qwen/Qwen3-30B-A3B-Instruct-2507"], popular: false }, { id: "cortecs", name: "Cortecs", api: "https://api.cortecs.ai/v1", family: "openai", env: ["CORTECS_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "gpt-oss-safeguard-120b", "gemma-4-31b-it", "qwen3.8-27b", "gemma-3-27b-it", "qwen3.8-2.4t-a95b", "mistral-large-2402"], popular: false }, { id: "crof", name: "CrofAI", api: "https://crof.ai/v1", family: "openai", env: ["CROF_API_KEY"], models: ["gemma-4-31b-it", "qwen3.8-27b", "kimi-k3-eco", "glm-5.3-flash", "deepseek-v4-flash-0731", "kimi-k3", "deepseek-v4-flash-vision-exp", "kimi-k2.6"], popular: false }, { id: "crossmodel", name: "CrossModel", api: "https://api.crossmodel.ai/v1", family: "openai", env: ["CROSSMODEL_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-opus-5-5", "anthropic/claude-fable-5-1", "anthropic/claude-opus-5", "anthropic/claude-fable-5", "anthropic/claude-opus-4-8", "anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6"], popular: false }, { id: "crusoe", name: "Crusoe", api: "https://api.inference.crusoecloud.com/v1", family: "openai", env: ["CRUSOE_API_KEY"], models: ["zai/GLM-5.1", "zai/GLM-5.2", "meta-llama/Llama-3.3-70B-Instruct", "google/gemma-4-31b-it", "Qwen/Qwen3-235B-A22B-Instruct-2507", "deepseek-ai/DeepSeek-V3-0324", "moonshotai/Kimi-K2.6", "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"], popular: false }, { id: "drun", name: "D.Run (China)", api: "https://chat.d.run/v1", family: "openai", env: ["DRUN_API_KEY"], models: ["public/deepseek-v3", "public/minimax-m25", "public/deepseek-r1"], popular: false }, { id: "daoxe", name: "DaoXE", api: "https://daoxe.com/v1", family: "openai", env: ["DAOXE_API_KEY"], models: ["gpt-5.4", "grok-4.3", "gemini-3.1-pro-preview", "grok-4.5", "kimi-k2.5", "claude-opus-4-8", "gpt-5.5", "claude-haiku-4-5-20251001"], popular: false }, { id: "deepseek", name: "DeepSeek", api: "https://api.deepseek.com", family: "openai", env: ["DEEPSEEK_API_KEY"], models: ["deepseek-v4-flash-vision-exp", "deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"], popular: true }, { id: "llmgateway", name: "DevPass (LLM Gateway)", api: "https://api.llmgateway.io/v1", family: "openai", env: ["LLMGATEWAY_API_KEY"], models: ["grok-4-1-fast-reasoning", "glm-4.6v", "qwen-flash", "gpt-5.4", "glm-4.5", "claude-haiku-4-5", "gpt-5.4-pro", "mimo-v2.6-pro"], popular: false }, { id: "digitalocean", name: "DigitalOcean", api: "https://inference.do-ai.run/v1", family: "openai", env: ["DIGITALOCEAN_ACCESS_TOKEN"], models: ["deepseek-3.2", "openai-gpt-5.5", "openai-gpt-5.2-pro", "all-mini-lm-l6-v2", "multi-qa-mpnet-base-dot-v1", "openai-gpt-image-1", "anthropic-claude-3-opus", "anthropic-claude-4.6-sonnet"], popular: false }, { id: "dinference", name: "DInference", api: "https://api.dinference.com/v1", family: "openai", env: ["DINFERENCE_API_KEY"], models: ["glm-5", "minimax-m2.5", "glm-4.7", "glm-5.2", "glm-5.1", "gpt-oss-120b"], popular: false }, { id: "ebcloud", name: "EBCloud", api: "https://maas-api.ebcloud.com/v1", family: "openai", env: ["EBCLOUD_API_KEY"], models: ["Kimi-K2.6", "GLM-5.1", "DeepSeek-V4-Flash", "DeepSeek-V4-Pro"], popular: false }, { id: "echo", name: "Echo", api: "https://echo.tracerml.ai/v1", family: "openai", env: ["ECHO_API_KEY"], models: ["echo"], popular: false }, { id: "edenai", name: "Eden AI", api: "https://api.edenai.run/v3", family: "openai", env: ["EDENAI_API_KEY"], models: ["deepinfra/nemotron-3-ultra-550b-a55b", "deepinfra/meta-models/Muse-Glimmer-30B", "deepinfra/tencent/Hy3", "deepinfra/tencent/Hy4-preview", "deepinfra/meta-llama/Llama-Guard-3-8B", "deepinfra/meta-llama/Llama-3.2-11B-Vision-Instruct", "deepinfra/meta-llama/Llama-3.3-70B-Instruct", "deepinfra/thinkingmachines/Inkling-Small"], popular: false }, { id: "empiriolabs", name: "EmpirioLabs AI", api: "https://api.empiriolabs.ai/v1", family: "openai", env: ["EMPIRIOLABS_API_KEY"], models: ["qwen3-8-max-0902", "qwen3-6-plus", "qwen3-6-27b", "glm-5-3-flash", "kimi-k2-7-code", "seed-2-0-lite", "deepseek-v4-flash-0731", "mimo-v2-5"], popular: false }, { id: "engy", name: "engy", api: "https://api.engy.ai/v1", family: "openai", env: ["ENGY_API_KEY"], models: ["qwen3.8-27b", "glm-5.3-flash", "deepseek-v4-flash-0731", "kimi-k3", "deepseek-v4.1-flash", "qwen3.6-35b-a3b", "glm-5.2", "glm-5.3"], popular: false }, { id: "evroc", name: "evroc", api: "https://models.think.evroc.com/v1", family: "openai", env: ["EVROC_API_KEY"], models: ["google/gemma-4-26B-A4B-it", "intfloat/multilingual-e5-large-instruct", "Qwen/Qwen3.8-27B", "Qwen/Qwen3-Reranker-4B", "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3-Embedding-8B", "mistralai/Mistral-Medium-3.5-128B", "mistralai/Voxtral-Small-24B-2507"], popular: false }, { id: "fastrouter", name: "FastRouter", api: "https://go.fastrouter.ai/api/v1", family: "openai", env: ["FASTROUTER_API_KEY"], models: ["anthropic/claude-opus-4.1", "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-4", "anthropic/claude-sonnet-4.6", "deepseek/deepseek-v4-pro", "z-ai/glm-5", "z-ai/glm-5.1", "sarvam/sarvam-30b"], popular: false }, { id: "fireworks-ai", name: "Fireworks AI", api: "https://api.fireworks.ai/inference/v1/", family: "openai", env: ["FIREWORKS_API_KEY"], models: ["accounts/fireworks/models/nemotron-3-ultra-nvfp4", "accounts/fireworks/models/kimi-k3", "accounts/fireworks/models/qwen3p8-2p4t-a95b", "accounts/fireworks/models/ember-1", "accounts/fireworks/models/deepseek-v4p1-flash", "accounts/fireworks/models/glm-5p3", "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", "accounts/fireworks/models/inkling"], popular: false }, { id: "freemodel", name: "FreeModel", api: "https://cc.freemodel.dev/v1", family: "anthropic", env: ["FREEMODEL_API_KEY"], models: ["gpt-5.4", "gpt-5.3-codex", "claude-fable-5", "gpt-5.4-mini", "claude-opus-4-8", "gpt-5.5", "claude-opus-4-6", "claude-haiku-4-5-20251001"], popular: false }, { id: "friendli", name: "Friendli", api: "https://api.friendli.ai/serverless/v1", family: "openai", env: ["FRIENDLI_TOKEN"], models: ["google/gemma-4-31B-it", "deepseek-ai/DeepSeek-V3.2", "MiniMaxAI/MiniMax-M2.5", "zai-org/GLM-5.1", "zai-org/GLM-5.2", "zai-org/GLM-5.3-Flash", "zai-org/GLM-5.3"], popular: false }, { id: "frogbot", name: "FrogBot", api: "https://app.frogbot.ai/api/v1", family: "openai", env: ["FROGBOT_API_KEY"], models: ["grok-4-1-fast-reasoning", "gpt-5-4-mini", "claude-haiku-4-5", "grok-4-1-fast-non-reasoning", "gpt-4o", "minimax-m2-5", "gpt-5-4-nano", "kimi-k2.5"], popular: false }, { id: "github-copilot", name: "GitHub Copilot", api: "https://api.githubcopilot.com", family: "openai", env: ["GITHUB_TOKEN"], models: ["gpt-5.4", "grok-4.7", "gpt-5.4-nano", "claude-opus-4.7", "kimi-k3", "gpt-5-mini", "claude-opus-4.8", "gpt-5.3-codex"], popular: false }, { id: "gmicloud", name: "GMI Cloud", api: "https://api.gmi-serving.com/v1", family: "openai", env: ["GMICLOUD_API_KEY"], models: ["anthropic/claude-opus-4.6", "anthropic/claude-opus-4.7", "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-4.6", "Qwen/Qwen3.7-Max", "Qwen/Qwen3.8-Max", "Qwen/Qwen3.8-Flash", "deepseek-ai/DeepSeek-V4-Flash"], popular: false }, { id: "greenpt", name: "GreenPT", api: "https://api.greenpt.ai/v1", family: "openai", env: ["GREENPT_API_KEY"], models: ["glm-5.2-honey-ultra", "glm-5.2-ponytail-lite", "gemma-3-27b-it", "glm-5.3-flash", "deepseek-v4-flash-0731", "qwen3-235b-a22b-instruct-2507", "kimi-k3", "deepseek-v4.1-flash"], popular: false }, { id: "helicone", name: "Helicone", api: "https://ai-gateway.helicone.ai/v1", family: "openai", env: ["HELICONE_API_KEY"], models: ["grok-4-1-fast-reasoning", "grok-3", "llama-4-scout", "llama-guard-4", "mistral-large-2411", "grok-4-1-fast-non-reasoning", "qwen3-vl-235b-a22b-instruct", "mistral-nemo"], popular: false }, { id: "hetzner", name: "Hetzner", api: "https://inference.hetzner.com/api/v1", family: "openai", env: ["HETZNER_API_KEY"], models: ["Qwen3.8-27B", "Qwen/Qwen3.6-35B-A3B-FP8"], popular: false }, { id: "hpc-ai", name: "HPC-AI", api: "https://api.hpc-ai.com/inference/v1", family: "openai", env: ["HPC_AI_API_KEY"], models: ["anthropic/claude-opus-4.7", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash", "moonshotai/kimi-k2.5", "moonshotai/kimi-k2.7-code", "zai-org/glm-5.2", "zai-org/glm-5.1", "minimax/minimax-m2.5"], popular: false }, { id: "huggingface", name: "Hugging Face", api: "https://router.huggingface.co/v1", family: "openai", env: ["HF_TOKEN"], models: ["tencent/Hy3", "tencent/Hy4-preview", "meta-llama/Llama-3.1-8B-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "XiaomiMiMo/MiMo-V2-Flash", "XiaomiMiMo/MiMo-V2.5-Pro", "XiaomiMiMo/MiMo-V2.5", "thinkingmachines/Inkling-Small"], popular: false }, { id: "iflowcn", name: "iFlow", api: "https://apis.iflow.cn/v1", family: "openai", env: ["IFLOW_API_KEY"], models: ["qwen3-vl-plus", "glm-4.6", "qwen3-32b", "qwen3-max", "deepseek-v3", "qwen3-235b-a22b-thinking-2507", "qwen3-max-preview", "qwen3-coder-plus"], popular: false }, { id: "impossibl", name: "Impossibl", api: "https://api.impossibl.com/v1", family: "openai", env: ["IMPOSSIBL_API_KEY"], models: ["cerebras/gpt-oss-120b", "groq/gpt-oss-20b", "groq/gpt-oss-120b", "zai/glm-4.5", "zai/glm-4.6", "zai/glm-5", "zai/glm-4.7", "zai/glm-5.2"], popular: false }, { id: "inception", name: "Inception", api: "https://api.inceptionlabs.ai/v1/", family: "openai", env: ["INCEPTION_API_KEY"], models: ["mercury-edit-2", "mercury-2.5", "mercury-2"], popular: false }, { id: "inceptron", name: "Inceptron", api: "https://api.inceptron.io/v1", family: "openai", env: ["INCEPTRON_API_KEY"], models: ["deepseek-ai/DeepSeek-V4-Flash-0731", "moonshotai/Kimi-K2.6", "moonshotai/Kimi-K2.7-Code", "zai-org/GLM-5.2"], popular: false }, { id: "inco", name: "Inco", api: "https://api.inco.ai/v1", family: "openai", env: ["INCO_API_KEY"], models: ["kimi-k3:fast", "glm-5.3:fast", "glm-5.3-flash:fast", "minimax-m3", "deepseek-v4.1-flash:fast", "minimax-m3:fast", "glm-5.3"], popular: false }, { id: "infer", name: "Infer by Flow7", api: "https://infer.flow7.org/v1", family: "openai", env: ["INFER_API_KEY"], models: ["infer/gpt-6-astra:official", "infer/gpt-5.6-sol:official"], popular: false }, { id: "inference", name: "Inference", api: "https://inference.net/v1", family: "openai", env: ["INFERENCE_API_KEY"], models: ["meta/llama-3.1-8b-instruct", "meta/llama-3.2-11b-vision-instruct", "meta/llama-3.2-1b-instruct", "meta/llama-3.2-3b-instruct", "google/gemma-3", "osmosis/osmosis-structure-0.6b", "mistral/mistral-nemo-12b-instruct", "qwen/qwen3-embedding-4b"], popular: false }, { id: "inferx", name: "InferX", api: "https://model.inferx.net/endpoints/v1", family: "openai", env: ["INFERX_API_KEY"], models: ["gemma-4-31B-it-fp8", "Qwen3.6-35B-A3B-fp8-no-thinking", "Devstral-2-123B-Instruct-2512-int4-AutoRound", "Qwen3.6-27B-FP8", "Qwen3-Coder-Next-FP8", "Qwen3-Coder-Next-FP8-no-thinking", "mimo-v25", "Qwen3-Embedding-8B"], popular: false }, { id: "io-net", name: "IO.NET", api: "https://api.intelligence.io.solutions/api/v1", family: "openai", env: ["IOINTELLIGENCE_API_KEY"], models: ["meta-llama/Llama-3.2-90B-Vision-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", "Qwen/Qwen3-Next-80B-A3B-Instruct", "Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen2.5-VL-32B-Instruct", "deepseek-ai/DeepSeek-R1-0528", "mistralai/Mistral-Nemo-Instruct-2407"], popular: false }, { id: "iteracompute", name: "IteraCompute", api: "https://api.iteracompute.com/v1", family: "openai", env: ["ITERACOMPUTE_API_KEY"], models: ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4-pro-0813", "z-ai/glm-5.3-flash", "z-ai/glm-5.3", "moonshotai/kimi-k3", "minimax/minimax-m3", "ornith-ai/ornith-1.5-35b-a3b", "qwen/qwen3.8-27b"], popular: false }, { id: "jalapeno", name: "Jalapeno Cloud", api: "https://api.jalapeno-cloud.ai/v1", family: "openai", env: ["JALAPENO_API_KEY"], models: ["Qwen3-VL-235B-A22B-Instruct", "MiniMax-M3", "Qwen3-Next-80B-A3B-Instruct", "GLM-5.1", "Hy3", "GLM-5.2", "Qwen3-VL-235B-A22B-Thinking", "Qwen3.5-27B"], popular: false }, { id: "jiekou", name: "Jiekou.AI", api: "https://api.jiekou.ai/openai", family: "openai", env: ["JIEKOU_API_KEY"], models: ["grok-4-1-fast-reasoning", "grok-4-1-fast-non-reasoning", "gpt-5.2-codex", "gpt-5.1-codex", "gemini-3-pro-preview", "gpt-5-codex", "gpt-5-mini", "gpt-5.2-pro"], popular: false }, { id: "kenari", name: "Kenari", api: "https://kenari.id/v1", family: "openai", env: ["KENARI_API_KEY"], models: ["gpt-5-4-mini", "gpt-5-6-luna", "gemma-4-31b-it", "grok-4-5", "gemini-2-5-flash", "nemotron-3-nano-30b-a3b", "glm-5-3-flash", "kimi-k2-7-code"], popular: false }, { id: "kilo", name: "Kilo Gateway", api: "https://api.kilo.ai/api/gateway", family: "openai", env: ["KILO_API_KEY"], models: ["sao10k/l3-lunaris-8b", "sao10k/l3.3-euryale-70b", "sao10k/l3.1-euryale-70b", "kwaipilot/kat-coder-pro-v2.5", "stealth/claude-opus-4.6", "stealth/claude-opus-4.7", "stealth/claude-opus-4.8", "stealth/space-bunny-alpha"], popular: false }, { id: "kimi-code-plan-global", name: "Kimi For Coding (kimi.ai)", api: "https://api.kimi.ai/coding/v1", family: "openai", env: ["KIMI_API_KEY"], models: ["kimi-for-coding-highspeed", "kimi-for-coding", "k3-256k", "k3"], popular: false }, { id: "kimi-code-plan-cn", name: "Kimi For Coding (kimi.com)", api: "https://api.kimi.com/coding/v1", family: "openai", env: ["KIMI_API_KEY"], models: ["kimi-for-coding-highspeed", "kimi-for-coding", "k3-256k", "k3"], popular: false }, { id: "klokintegration", name: "klokintegration.se", api: "https://api-gw.klok.ipaas.se/proxy/kloker-key/v1", family: "openai", env: ["KLOKINTEGRATION_API_KEY"], models: ["Kloker-Integration-Developer", "Kloker", "Kloker-Integration-Architect"], popular: false }, { id: "kosmik", name: "Kosmik Compute", api: "https://api.koscompute.com/v1", family: "openai", env: ["KOSMIK_API_KEY"], models: ["qwen/qwen3.8-27b"], popular: false }, { id: "kuae-cloud-coding-plan", name: "KUAE Cloud Coding Plan", api: "https://coding-plan-endpoint.kuaecloud.net/v1", family: "openai", env: ["KUAE_API_KEY"], models: ["GLM-4.7"], popular: false }, { id: "lilac", name: "Lilac", api: "https://api.getlilac.com/v1", family: "openai", env: ["LILAC_API_KEY"], models: ["google/gemma-4-31b-it", "minimaxai/minimax-m3", "moonshotai/kimi-k2.6", "zai-org/glm-5.2"], popular: false }, { id: "llama", name: "Llama", api: "https://api.llama.com/compat/v1/", family: "openai", env: ["LLAMA_API_KEY"], models: ["llama-4-maverick-17b-128e-instruct-fp8", "groq-llama-4-maverick-17b-128e-instruct", "llama-4-scout-17b-16e-instruct-fp8", "cerebras-llama-4-maverick-17b-128e-instruct", "llama-3.3-70b-instruct", "llama-3.3-8b-instruct", "cerebras-llama-4-scout-17b-16e-instruct"], popular: false }, { id: "llmgateway-providers", name: "LLM Gateway", api: "https://api.llmgateway.io/v1", family: "openai", env: ["LLMGATEWAY_API_KEY"], models: ["consensusprotocol/gemma-4-31b-it", "consensusprotocol/Qwen3.8-27B", "consensusprotocol/glm-5.3-flash", "consensusprotocol/deepseek-v4.1-flash", "consensusprotocol/gpt-oss-20b", "consensusprotocol/deepseek-v4-flash", "deepinfra/mimo-v2.6-pro", "deepinfra/gemma-4-31b-it"], popular: false }, { id: "llmtech", name: "LLM Tech", api: "https://api.llmtech.eu/v1", family: "openai", env: ["LLMTECH_API_KEY"], models: ["nvidia/Qwen3.8-27B-NVFP4"], popular: false }, { id: "llmtr", name: "LLMTR", api: "https://llmtr.com/v1", family: "openai", env: ["LLMTR_API_KEY"], models: ["muse-glimmer-30b-tr", "magibu-11b-v8", "gemma-4", "trendyol-asure-12b", "medgemma-4b", "qwen3-6-35b", "poolside/laguna-xs-2.1", "publicai/apertus-70b-instruct"], popular: false }, { id: "lmstudio", name: "LMStudio", api: "http://127.0.0.1:1234/v1", family: "openai", env: ["LMSTUDIO_API_KEY"], models: ["qwen/qwen3-30b-a3b-2507", "qwen/qwen3-coder-30b", "openai/gpt-oss-20b"], popular: false }, { id: "longcat", name: "LongCat", api: "https://api.longcat.chat/openai", family: "openai", env: ["LONGCAT_API_KEY"], models: ["LongCat-2.0"], popular: false }, { id: "lucidquery", name: "LucidQuery", api: "https://api.lucidquery.com/v1", family: "openai", env: ["LUCIDQUERY_API_KEY"], models: ["lucidquery-agi-01-frontier", "lucidquery-nexus-coder", "lucidnova-rf1-100b", "lucidquery-agi-01-swift"], popular: false }, { id: "lynkr", name: "Lynkr", api: "http://127.0.0.1:8081/v1", family: "openai", env: ["LYNKR_API_KEY"], models: ["lynkr-auto"], popular: false }, { id: "meganova", name: "Meganova", api: "https://api.meganova.ai/v1", family: "openai", env: ["MEGANOVA_API_KEY"], models: ["meta-llama/Llama-3.3-70B-Instruct", "XiaomiMiMo/MiMo-V2-Flash", "Qwen/Qwen3.5-Plus", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen2.5-VL-32B-Instruct", "deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-V3.2", "deepseek-ai/DeepSeek-R1-0528"], popular: false }, { id: "melious", name: "Melious", api: "https://api.melious.ai/v1", family: "openai", env: ["MELIOUS_API_KEY"], models: ["glm-5.3-flash", "deepseek-v4-flash-0731", "kimi-k3", "glm-5", "deepseek-v4.1-flash", "kimi-k2.6", "kimi-k2.5", "glm-5.1"], popular: false }, { id: "merge-gateway", name: "Merge Gateway", api: "https://api-gateway.merge.dev/v1/ai-sdk", family: "openai", env: ["MERGE_GATEWAY_API_KEY"], models: ["zai/glm-4.5", "zai/glm-5.3-flash", "zai/glm-4.6", "zai/glm-5", "zai/glm-4.5v", "zai/glm-4.7-flash", "zai/glm-4.7", "zai/glm-5.2"], popular: false }, { id: "meta", name: "Meta", api: "https://api.meta.ai/v1", family: "openai", env: ["META_MODEL_API_KEY"], models: ["muse-spark-1.3", "muse-spark-1.1", "muse-spark-1.2", "muse-spark-1.2-contributor", "muse-spark-1.3-contributor"], popular: false }, { id: "minimax-cn", name: "MiniMax (minimax.cn)", api: "https://api.minimax.cn/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "minimax", name: "MiniMax (minimax.io)", api: "https://api.minimax.io/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "minimax-cn-coding-plan", name: "MiniMax Token Plan (minimax.cn)", api: "https://api.minimax.cn/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M3.1-Flash-Preview", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "minimax-coding-plan", name: "MiniMax Token Plan (minimax.io)", api: "https://api.minimax.io/anthropic/v1", family: "anthropic", env: ["MINIMAX_API_KEY"], models: ["MiniMax-M3", "MiniMax-M2.1", "MiniMax-M3.1-Flash-Preview", "MiniMax-M2.5", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2", "MiniMax-M2.5-highspeed"], popular: false }, { id: "mixlayer", name: "Mixlayer", api: "https://models.mixlayer.ai/v1", family: "openai", env: ["MIXLAYER_API_KEY"], models: ["qwen/qwen3.5-27b", "qwen/qwen3.5-122b-a10b", "qwen/qwen3.5-9b", "qwen/qwen3.5-35b-a3b", "qwen/qwen3.5-397b-a17b"], popular: false }, { id: "moark", name: "Moark", api: "https://moark.com/v1", family: "openai", env: ["MOARK_API_KEY"], models: ["GLM-4.7", "MiniMax-M2.1"], popular: false }, { id: "modal", name: "Modal", api: "https://inference.us-west.modal.direct/v1", family: "openai", env: ["MODAL_PROXY_TOKEN"], models: ["thinkingmachines/Inkling-NVFP4", "Qwen/Qwen3.8-2.4T-A95B", "moonshotai/Kimi-K3", "zai-org/GLM-5.3-Flash"], popular: false }, { id: "model-oracle-ai", name: "Model Oracle AI", api: "https://api.modeloracle.com/api/v1", family: "openai", env: ["MODEL_ORACLE_API_KEY"], models: ["gpt-5.4", "gpt-5.4-nano", "o4-mini", "claude-opus-4.8", "claude-haiku-4.5", "claude-fable-5", "gpt-5.4-mini", "gpt-5.5"], popular: false }, { id: "modelis", name: "Modelis", api: "https://modelishub.com/v1", family: "openai", env: ["MODELIS_API_KEY"], models: ["gemini-2.5-pro", "gemini-2.5-flash", "claude-fable-5", "claude-opus-4-8", "deepseek-v4-pro", "claude-sonnet-4-6", "deepseek-v4-flash", "qwen/qwen3.7-max"], popular: false }, { id: "modelscope", name: "ModelScope", api: "https://api-inference.modelscope.cn/v1", family: "openai", env: ["MODELSCOPE_API_KEY"], models: ["ZhipuAI/GLM-4.6", "ZhipuAI/GLM-4.5", "Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-30B-A3B-Thinking-2507", "Qwen/Qwen3-Coder-30B-A3B-Instruct"], popular: false }, { id: "moonshotai", name: "Moonshot AI", api: "https://api.moonshot.ai/v1", family: "openai", env: ["MOONSHOT_API_KEY"], models: ["kimi-k3", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.7-code"], popular: false }, { id: "moonshotai-cn", name: "Moonshot AI (China)", api: "https://api.moonshot.cn/v1", family: "openai", env: ["MOONSHOT_API_KEY"], models: ["kimi-k2.7-code", "kimi-k2.6", "kimi-k2.7-code-highspeed", "kimi-k3"], popular: false }, { id: "morph", name: "Morph", api: "https://api.morphllm.com/v1", family: "openai", env: ["MORPH_API_KEY"], models: ["morph-v3-large", "morph-v3-fast", "auto"], popular: false }, { id: "nan", name: "NaN", api: "https://api.nan.builders/v1", family: "openai", env: ["NAN_API_KEY"], models: ["qwen-image-2.1", "glm5.3-flash", "gemma4", "qwen3.6", "mimo-v2.6-flash", "qwen3.8-flash", "glm5.3", "deepseek-v4-flash"], popular: false }, { id: "nano-gpt", name: "NanoGPT", api: "https://nano-gpt.com/api/v1", family: "openai", env: ["NANO_GPT_API_KEY"], models: ["deepseek-reasoner-cheaper", "nano-gpt-help", "doubao-seed-2-0-lite-260215", "doubao-seed-2-0-mini-260215", "fastgpt", "doubao-seed-2-0-pro-260215", "ernie-5.0-thinking-preview", "gemini-2.5-flash-lite-preview-09-2025-thinking"], popular: false }, { id: "nearai", name: "NEAR AI Cloud", api: "https://cloud-api.near.ai/v1", family: "openai", env: ["NEARAI_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-7", "black-forest-labs/FLUX.2-klein-4B", "google/gemini-3.5-flash", "google/gemini-2.5-pro"], popular: false }, { id: "nebius", name: "Nebius Token Factory", api: "https://api.tokenfactory.nebius.com/v1", family: "openai", env: ["NEBIUS_API_KEY"], models: ["google/gemma-3-27b-it", "Qwen/Qwen3.8-27B", "Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-Embedding-8B", "Qwen/Qwen3.5-397B-A17B", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Pro-0813"], popular: false }, { id: "neosmith", name: "NeoSmith", api: "https://router.neosmith.ai/v1", family: "openai", env: ["NEOSMITH_API_KEY"], models: ["neosmith.neolite", "neosmith.intelligent-maestro", "neosmith.intelligent-pro", "neosmith.intelligent-basic"], popular: false }, { id: "neuralwatt", name: "Neuralwatt", api: "https://api.neuralwatt.com/v1", family: "openai", env: ["NEURALWATT_API_KEY"], models: ["glm-5.2-short-fast", "kimi-k3-flex", "deepseek-v4-flash-flex", "glm-5.3-flash", "glm-5.2-short-flex", "qwen3.6-35b", "glm-5.2-fast", "kimi-k3"], popular: false }, { id: "nova", name: "Nova", api: "https://api.nova.amazon.com/v1", family: "openai", env: ["NOVA_API_KEY"], models: ["nova-2-pro-v1", "nova-2-lite-v1"], popular: false }, { id: "novita-ai", name: "NovitaAI", api: "https://api.novita.ai/openai", family: "openai", env: ["NOVITA_API_KEY"], models: ["kwaipilot/kat-coder-pro", "deepseek/deepseek-prover-v2-671b", "deepseek/deepseek-r1-distill-qwen-14b", "deepseek/deepseek-v3-0324", "deepseek/deepseek-r1-distill-llama-70b", "deepseek/deepseek-v3-turbo", "deepseek/deepseek-r1-0528-qwen3-8b", "deepseek/deepseek-v3.1-terminus"], popular: false }, { id: "nvidia", name: "Nvidia", api: "https://integrate.api.nvidia.com/v1", family: "openai", env: ["NVIDIA_API_KEY"], models: ["baai/bge-m3", "poolside/laguna-xs-2.1", "abacusai/dracarys-llama-3.1-70b-instruct", "z-ai/glm-5.3-flash", "z-ai/glm-5.2", "z-ai/glm-5.3", "thinkingmachines/inkling", "black-forest-labs/flux_1-schnell"], popular: false }, { id: "oci", name: "OCI Generative AI", api: "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com/openai/v1", family: "openai", env: ["OCI_GENAI_API_KEY"], models: ["xai.grok-4.3", "xai.grok-4.20-non-reasoning", "meta.llama-3.3-70b-instruct", "meta.llama-4-scout-17b-16e-instruct", "xai.grok-4.6", "meta.llama-4-maverick-17b-128e-instruct-fp8", "openai.gpt-oss-120b", "openai.gpt-oss-20b"], popular: false }, { id: "ofox", name: "Ofox", api: "https://api.ofox.ai/v1", family: "openai", env: ["OFOX_API_KEY"], models: ["bailian/qwen-flash", "bailian/qwen3.5-flash", "bailian/qwen3.7-max", "bailian/qwen3.8-27b", "bailian/qwen3.5-27b", "bailian/qwen-max", "bailian/qwen3.8-max", "bailian/qwen3-coder-next"], popular: false }, { id: "ollama-cloud", name: "Ollama Cloud", api: "https://ollama.com/v1", family: "openai", env: ["OLLAMA_API_KEY"], models: ["glm-5.3-flash", "nemotron-3-ultra", "kimi-k3", "deepseek-v4.1-flash", "minimax-m2.5", "kimi-k2.6", "qwen3.5:397b", "gpt-oss:20b"], popular: false }, { id: "openai", name: "OpenAI", api: "https://api.openai.com/v1", family: "openai", env: ["OPENAI_API_KEY"], models: ["chatgpt-image-latest", "gpt-5.4", "gpt-5.4-pro", "gpt-3.5-turbo", "gpt-5.5-pro", "text-embedding-3-small", "gpt-5.4-nano", "gpt-realtime-2.1"], popular: true }, { id: "opencode-go", name: "OpenCode Go", api: "https://opencode.ai/zen/go/v1", family: "openai", env: ["OPENCODE_API_KEY"], models: ["mimo-v2.6-pro", "qwen3.7-max", "mimo-v2.5", "grok-4.7", "longcat-2.5-preview-free", "glm-5.3-flash", "qwen3.8-max", "kimi-k3"], popular: true }, { id: "openreason", name: "OpenReason", api: "https://api.openreason.app/v1", family: "openai", env: ["OPENREASON_API_KEY"], models: ["deepseek-ai/deepseek-v4-flash-0731", "moonshotai/kimi-k2.7-code", "openai/gpt-oss-120b"], popular: false }, { id: "openrouter", name: "OpenRouter", api: "https://openrouter.ai/api/v1", family: "openai", env: ["OPENROUTER_API_KEY"], models: ["sao10k/l3-lunaris-8b", "sao10k/l3.3-euryale-70b", "sao10k/l3.1-euryale-70b", "kwaipilot/kat-coder-pro-v2.5", "stealth/space-bunny-alpha", "bytedance-seed/seed-1.6-flash", "bytedance-seed/seed-2.0-lite", "bytedance-seed/seed-2-1-turbo"], popular: true }, { id: "opper", name: "Opper", api: "https://api.opper.ai/v3/compat", family: "openai", env: ["OPPER_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "gpt-5.4-pro", "gemma-4-31b-it", "muse-spark-1.3", "qwen3.8-27b", "gpt-5.5-pro", "gpt-5.4-nano"], popular: false }, { id: "orcarouter", name: "OrcaRouter", api: "https://api.orcarouter.ai/v1", family: "openai", env: ["ORCAROUTER_API_KEY"], models: ["grok/grok-4.3", "grok/grok-4.5", "grok/grok-4.6", "anthropic/claude-opus-4.5", "anthropic/claude-opus-4.6", "anthropic/claude-opus-4.7", "anthropic/claude-opus-4.8", "anthropic/claude-haiku-4.5"], popular: false }, { id: "ovhcloud", name: "OVHcloud AI Endpoints", api: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", family: "openai", env: ["OVHCLOUD_API_KEY"], models: ["qwen3.8-27b", "qwen3guard-gen-8b", "mistral-7b-instruct-v0.3", "qwen3-coder-30b-a3b-instruct", "qwen3guard-gen-0.6b", "gpt-oss-20b", "qwen3.5-9b", "meta-llama-3_3-70b-instruct"], popular: false }, { id: "pareto", name: "Pareto Inference", api: "https://api.paretoinference.com/v1", family: "openai", env: ["PARETO_API_KEY"], models: ["z-ai/glm-5.3-flash"], popular: false }, { id: "pendra", name: "Pendra", api: "https://api.pendra.ai/api/v1", family: "openai", env: ["PENDRA_API_KEY"], models: ["llama3.3:70b", "qwen3-coder:30b", "gpt-oss:120b", "qwen3.6:27b", "glm-4.7-flash", "deepseek-v4-flash"], popular: false }, { id: "perplexity-agent", name: "Perplexity Agent", api: "https://api.perplexity.ai/v1", family: "openai", env: ["PERPLEXITY_API_KEY"], models: ["anthropic/claude-haiku-4-5", "anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6", "anthropic/claude-opus-4-7", "deepseek/deepseek-v4-flash-0731", "perplexity/sonar"], popular: false }, { id: "pioneer", name: "Pioneer", api: "https://api.fastino.ai/v1", family: "openai", env: ["PIONEER_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "qwen3.7-max", "gpt-5.4-nano", "gpt-4o", "ministral-3b", "magistral-medium", "gpt-5-mini"], popular: false }, { id: "poe", name: "Poe", api: "https://api.poe.com/v1", family: "openai", env: ["POE_API_KEY"], models: ["cerebras/qwen3-32b-cs", "cerebras/llama-3.1-8b-cs", "cerebras/llama-3.3-70b-cs", "cerebras/gpt-oss-120b-cs", "cerebras/qwen3-235b-2507-cs", "empiriolabs/deepseek-v4-pro-el", "empiriolabs/deepseek-v4-flash-el", "anthropic/claude-haiku-3.5"], popular: false }, { id: "poolside", name: "Poolside", api: "https://inference.poolside.ai/v1", family: "openai", env: ["POOLSIDE_API_KEY"], models: ["poolside/laguna-s-2.1", "poolside/laguna-xs-2.1", "poolside/laguna-m.1"], popular: false }, { id: "privatemode-ai", name: "Privatemode AI", api: "http://localhost:8080/v1", family: "openai", env: ["PRIVATEMODE_API_KEY", "PRIVATEMODE_ENDPOINT"], models: ["glm-flash-latest", "glm-5.3-flash", "whisper-large-v3", "kimi-k2.6", "deepseek-ocr-2", "qwen3-embedding-4b", "voxtral-mini-3b", "kimi-latest"], popular: false }, { id: "qihang-ai", name: "QiHang", api: "https://api.qhaigc.net/v1", family: "openai", env: ["QIHANG_API_KEY"], models: ["gpt-5.2-codex", "gemini-3-pro-preview", "gpt-5-mini", "claude-opus-4-5-20251101", "gemini-2.5-flash", "gpt-5.2", "claude-sonnet-4-5-20250929", "gemini-3-flash-preview"], popular: false }, { id: "qiniu-ai", name: "Qiniu", api: "https://api.qnaigc.com/v1", family: "openai", env: ["QINIU_API_KEY"], models: ["glm-4.5", "gemini-3.0-flash-preview", "doubao-seed-2.0-mini", "mimo-v2-flash", "doubao-seed-2.0-lite", "doubao-seed-1.6-thinking", "gemini-2.5-flash-image", "gemini-3.0-pro-image-preview"], popular: false }, { id: "regolo-ai", name: "Regolo AI", api: "https://api.regolo.ai/v1", family: "openai", env: ["REGOLO_API_KEY"], models: ["qwen3.8-27b", "brick-v1-beta", "qwen3.5-122b", "qwen3-coder-next", "apertus-70b", "glm5.2", "qwen3-reranker-4b", "deepseek-ocr-2"], popular: false }, { id: "requesty", name: "Requesty", api: "https://router.requesty.ai/v1", family: "openai", env: ["REQUESTY_API_KEY"], models: ["ring-2.6-1t", "gpt-5.4", "nemotron-3-ultra-nvfp4", "gpt-6.1-sol@eu", "claude-haiku-4-5", "gpt-5.4-pro", "claude-opus-5@eu", "mimo-v2.6-pro"], popular: false }, { id: "routing-run", name: "routing.run", api: "https://api.routing.run/v1", family: "openai", env: ["ROUTING_RUN_API_KEY"], models: ["nemotron-3-ultra", "kimi-k2.6", "qwen3.5-9b", "gpt-5.6-luna", "claude-opus-4-8", "glm-5.2-nitro", "glm-5.2", "kimi-k2.6-nitro"], popular: false }, { id: "runinfra", name: "RunInfra", api: "https://api.runinfra.ai/v1", family: "openai", env: ["RUNINFRA_GATEWAY_KEY"], models: ["Inferact/Qwen3.8-2.4T-A95B-NVFP4", "Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Pro-0813", "zai-org/GLM-5.3-Flash", "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "ornith-ai/Ornith-1.5-35B-A3B"], popular: false }, { id: "sakana", name: "Sakana AI", api: "https://api.sakana.ai/v1", family: "openai", env: ["SAKANA_API_KEY"], models: ["fugu-ultra", "fugu-ultra-20260615", "sakana-namazu", "fugu"], popular: false }, { id: "sarvam", name: "Sarvam AI", api: "https://api.sarvam.ai/v1", family: "openai", env: ["SARVAM_API_KEY"], models: ["sarvam-30b", "sarvam-105b"], popular: false }, { id: "scaleway", name: "Scaleway", api: "https://api.scaleway.ai/v1", family: "openai", env: ["SCALEWAY_API_KEY"], models: ["qwen3.8-27b", "deepseek-v4-flash-0731", "qwen3-235b-a22b-instruct-2507", "whisper-large-v3", "bge-multilingual-gemma2", "qwen3-coder-30b-a3b-instruct", "gemma-4-26b-a4b-it", "llama-3.3-70b-instruct"], popular: false }, { id: "scnet-token-plan", name: "SCNet Token Plan", api: "https://api.scnet.cn/api/llm/v1", family: "openai", env: ["SCNET_API_KEY"], models: ["DeepSeek-V4-Flash-0731", "Kimi-K2.6", "MiniMax-M3", "GLM-5.1", "GLM-5.2", "Qwen3.8-Max", "Kimi-K3", "DeepSeek-V4-Pro-0813"], popular: false }, { id: "scx-ai", name: "SCX.ai", api: "https://api.scx.ai/v1", family: "openai", env: ["SCX_API_KEY"], models: ["GLM-5.2", "Qwen3.8-Max", "MiniMax-M2.7", "gpt-oss-120b"], popular: false }, { id: "sensenova", name: "SenseNova (China)", api: "https://token.sensenova.cn/v1", family: "openai", env: ["SENSENOVA_API_KEY"], models: ["kimi-k3", "sensenova-6.8-flash-lite", "glm-5.2", "deepseek-v4-pro", "deepseek-v4-flash"], popular: false }, { id: "siliconflow", name: "SiliconFlow", api: "https://api.siliconflow.com/v1", family: "openai", env: ["SILICONFLOW_API_KEY"], models: ["ByteDance-Seed/Seed-OSS-36B-Instruct", "nex-agi/Nex-N2-Pro", "tencent/Hunyuan-A13B-Instruct", "tencent/Hy3", "meituan-longcat/LongCat-2.0", "google/gemma-4-12B-it", "google/gemma-4-31B-it", "google/gemma-4-26B-A4B-it"], popular: false }, { id: "siliconflow-cn", name: "SiliconFlow (China)", api: "https://api.siliconflow.cn/v1", family: "openai", env: ["SILICONFLOW_CN_API_KEY"], models: ["ByteDance-Seed/Seed-OSS-36B-Instruct", "tencent/Hunyuan-A13B-Instruct", "Qwen/Qwen3.5-4B", "Qwen/Qwen3.5-27B", "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen3-14B", "Qwen/Qwen3-8B"], popular: false }, { id: "stackit", name: "STACKIT", api: "https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1", family: "openai", env: ["STACKIT_API_KEY"], models: ["google/gemma-3-27b-it", "intfloat/e5-mistral-7b-instruct", "Qwen/Qwen3-VL-235B-A22B-Instruct-FP8", "Qwen/Qwen3-VL-Embedding-8B", "Qwen/Qwen3.6-27B", "cortecs/Llama-3.3-70B-Instruct-FP8-Dynamic", "openai/gpt-oss-20b", "openai/gpt-oss-120b"], popular: false }, { id: "standardcompute", name: "Standard Compute", api: "https://api.stdcmpt.com/v1", family: "openai", env: ["STANDARDCOMPUTE_API_KEY"], models: ["standardcompute"], popular: false }, { id: "stepfun", name: "StepFun (China)", api: "https://api.stepfun.com/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-1-32k", "step-tts-2", "step-5-preview", "step-3.5-flash-2603", "step-2-16k", "stepaudio-2.5-tts", "stepaudio-2.5-asr", "step-3.5-flash"], popular: false }, { id: "stepfun-ai", name: "StepFun (Global)", api: "https://api.stepfun.ai/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-5-preview", "step-3.7-flash", "step-3.5-flash", "stepaudio-2.5-asr", "stepaudio-2.5-tts", "step-2-16k", "step-3.5-flash-2603", "step-tts-2"], popular: false }, { id: "stepfun-step-plan", name: "StepFun Step Plan (China)", api: "https://api.stepfun.com/step_plan/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-5-preview", "step-router-v1", "step-3.5-flash-2603", "step-3.5-flash", "step-3.7-flash"], popular: false }, { id: "stepfun-ai-step-plan", name: "StepFun Step Plan (Global)", api: "https://api.stepfun.ai/step_plan/v1", family: "openai", env: ["STEPFUN_API_KEY"], models: ["step-5-preview", "step-3.5-flash-2603", "step-3.5-flash", "step-3.7-flash"], popular: false }, { id: "subconscious", name: "Subconscious", api: "https://api.subconscious.dev/v1", family: "anthropic", env: ["SUBCONSCIOUS_API_KEY"], models: ["subconscious/tim-qwen3.6-27b", "subconscious/glm-5.2"], popular: false }, { id: "submodel", name: "submodel", api: "https://llm.submodel.ai/v1", family: "openai", env: ["SUBMODEL_INSTAGEN_ACCESS_KEY"], models: ["Qwen/Qwen3-235B-A22B-Thinking-2507", "Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", "deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-R1-0528", "deepseek-ai/DeepSeek-V3-0324", "zai-org/GLM-4.5-FP8", "zai-org/GLM-4.5-Air"], popular: false }, { id: "synthetic", name: "Synthetic", api: "https://api.synthetic.new/openai/v1", family: "openai", env: ["SYNTHETIC_API_KEY"], models: ["hf:moonshotai/Kimi-K3", "hf:moonshotai/Kimi-K2.7-Code", "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4", "hf:zai-org/GLM-5.2", "hf:zai-org/GLM-5.3-Flash", "hf:zai-org/GLM-4.7-Flash", "hf:zai-org/GLM-5.3", "hf:deepseek-ai/DeepSeek-V4.1-Flash"], popular: false }, { id: "tempr", name: "Tempr Gateway", api: "https://api.temprhq.io/v1", family: "openai", env: ["TEMPR_API_KEY"], models: ["xiaomi-mimo/mimo-v2.6-pro", "xiaomi-mimo/mimo-v2.6-pro-ultraspeed", "xiaomi-mimo/mimo-v2.6-flash", "cerebras/qwen-3.8-27b", "cerebras/gpt-oss-120b", "groq/allam-2-7b", "groq/qwen/qwen3.8-27b", "groq/openai/gpt-oss-20b"], popular: false }, { id: "tencent-coding-plan", name: "Tencent Coding Plan (China)", api: "https://api.lkeap.cloud.tencent.com/coding/v3", family: "openai", env: ["TENCENT_CODING_PLAN_API_KEY"], models: ["hunyuan-2.0-thinking", "glm-5", "minimax-m2.5", "hunyuan-2.0-instruct", "kimi-k2.5", "tc-code-latest", "hunyuan-turbos", "hunyuan-t1"], popular: false }, { id: "tencent-token-plan", name: "Tencent Token Plan", api: "https://api.lkeap.cloud.tencent.com/plan/v3", family: "openai", env: ["TENCENT_TOKEN_PLAN_API_KEY"], models: ["hy3", "hy4-preview"], popular: false }, { id: "tencent-tokenhub", name: "Tencent TokenHub", api: "https://tokenhub.tencentmaas.com/v1", family: "openai", env: ["TENCENT_TOKENHUB_API_KEY"], models: ["hy3-preview", "hy3", "hy4-preview"], popular: false }, { id: "tensorx", name: "TensorX", api: "https://api.tensorx.ai/v1", family: "openai", env: ["TENSORX_API_KEY"], models: ["deepseek/deepseek-v4-flash-0731", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro-0813", "deepseek/deepseek-v4-pro", "deepseek/deepseek-r1-0528", "deepseek/deepseek-v3.2", "z-ai/glm-5v-turbo", "z-ai/glm-5.3-flash"], popular: false }, { id: "the-grid-ai", name: "The Grid AI", api: "https://api.thegrid.ai/v1", family: "openai", env: ["THEGRID_API_KEY"], models: ["agent-prime", "code-max", "agent-max", "text-max", "code-prime", "text-prime", "code-standard", "text-standard"], popular: false }, { id: "thinkingmachines", name: "Thinking Machines", api: "https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1", family: "anthropic", env: ["TINKER_API_KEY"], models: ["thinkingmachines/Inkling:peft:262144", "thinkingmachines/Inkling"], popular: false }, { id: "tinfoil", name: "Tinfoil", api: "https://inference.tinfoil.sh/v1", family: "openai", env: ["TINFOIL_API_KEY"], models: ["gpt-oss-safeguard-120b", "glm-5-3-flash", "kimi-k3", "llama3-3-70b", "gemma4-31b", "glm-5-3", "deepseek-v4-1-flash", "nomic-embed-text"], popular: false }, { id: "tokengo", name: "TokenGo", api: "https://api.tokengo.com/v1", family: "openai", env: ["TOKENGO_API_KEY"], models: ["deepseek/deepseek-v3.1", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v3.2", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "z-ai/glm-5", "z-ai/glm-5.2", "z-ai/glm-5.1"], popular: false }, { id: "tokenrouter", name: "TokenRouter", api: "https://api.tokenrouter.com/v1", family: "openai", env: ["TOKENROUTER_API_KEY"], models: ["z-ai/glm-5.3-free"], popular: false }, { id: "trustedrouter", name: "TrustedRouter", api: "https://api.trustedrouter.com/v1", family: "openai", env: ["TRUSTEDROUTER_API_KEY"], models: ["trustedrouter/cheap", "trustedrouter/synth-code", "trustedrouter/e2e", "trustedrouter/zdr", "trustedrouter/fast", "trustedrouter/synth", "trustedrouter/auto"], popular: false }, { id: "umans-ai", name: "Umans AI", api: "https://api.code.umans.ai/v1", family: "openai", env: ["UMANS_AI_API_KEY"], models: ["umans-deepseek-v4.1-flash", "umans-glm-5.3-flash", "umans-flash", "umans-deepseek-v4-flash-0731", "umans-kimi-k3", "umans-glm-5.3", "umans-coder"], popular: false }, { id: "umans-ai-coding-plan", name: "Umans AI Coding Plan", api: "https://api.code.umans.ai/v1", family: "openai", env: ["UMANS_AI_CODING_PLAN_API_KEY"], models: ["umans-deepseek-v4.1-flash", "umans-glm-5.3-flash", "umans-flash", "umans-deepseek-v4-flash-0731", "umans-kimi-k3", "umans-glm-5.3", "umans-qwen3.6-35b-a3b", "umans-coder"], popular: false }, { id: "unorouter", name: "UnoRouter", api: "https://api.unorouter.com/v1", family: "openai", env: ["UNOROUTER_API_KEY"], models: ["gpt-5.5:free", "gpt-5.4", "glm-4.5-flash:free", "gemma-4-31b-it:free", "kimi-k2.6", "nemotron-3-ultra-550b-a55b:free", "gpt-5.4:free", "minimax-m2.7"], popular: false }, { id: "upstage", name: "Upstage", api: "https://api.upstage.ai/v1/solar", family: "openai", env: ["UPSTAGE_API_KEY"], models: ["solar-pro4", "solar-pro3", "solar-mini", "solar-pro2"], popular: false }, { id: "vancine", name: "Vancine", api: "https://vancine.com/v1", family: "openai", env: ["VANCINE_API_KEY"], models: ["MiniMax-M3", "glm-5.3-flash", "qwen3.8-max", "kimi-k3", "deepseek-v4.1-flash", "qwen3.8-flash", "hy4-preview", "glm-5.3"], popular: false }, { id: "vispark", name: "Vispark", api: "https://api.lab.vispark.in/v1", family: "openai", env: ["VISPARK_LAB_API_KEY"], models: ["vispark/vision-large", "vispark/vision-small", "vispark/vision-medium"], popular: false }, { id: "vivgrid", name: "Vivgrid", api: "https://api.vivgrid.com/v1", family: "openai", env: ["VIVGRID_API_KEY"], models: ["viv-fast", "gpt-5.4", "gpt-5.4-nano", "gpt-5.2-codex", "gpt-5.1-codex", "glm-5.3-flash", "kimi-k3", "gpt-5-mini"], popular: false }, { id: "volcengine", name: "Volcengine Ark", api: "https://ark.cn-beijing.volces.com/api/v3", family: "openai", env: ["ARK_API_KEY"], models: ["glm-5-3-flash-260828", "doubao-seed-1-6-251015", "doubao-seed-2-0-pro-260215", "doubao-seed-2-0-lite-260428", "doubao-seed-2-1-pro-260628", "doubao-seed-1-6-vision-250815", "doubao-seed-2-0-mini-260428", "doubao-seed-2-0-code-preview-260215"], popular: false }, { id: "volcengine-coding-plan", name: "Volcengine Ark Coding Plan", api: "https://ark.cn-beijing.volces.com/api/coding/v3", family: "openai", env: ["ARK_CODING_PLAN_API_KEY"], models: ["doubao-seed-2.0-lite", "glm-5.3-flash", "kimi-k3", "doubao-seed-2.1-turbo", "minimax-m3", "doubao-seed-evolving", "deepseek-v4-pro", "glm-5.3"], popular: false }, { id: "vultr", name: "Vultr", api: "https://api.vultrinference.com/v1", family: "openai", env: ["VULTR_API_KEY"], models: ["mimo-v2.6-pro-rl", "qwen3.8-27b", "glm-5.3-flash", "deepseek-v4-flash-0731", "muse-glimmer-30b", "deepseek-v4.1-flash", "laguna-s-2.1", "glm-5.x-menthol"], popular: false }, { id: "wafer.ai", name: "Wafer", api: "https://pass.wafer.ai/v1", family: "openai", env: ["WAFER_API_KEY"], models: ["Kimi-K2.6", "MiniMax-M3", "GLM-5.1", "GLM-5.2", "glm5.2-fast"], popular: false }, { id: "wallaby", name: "Wallaby", api: "https://api.wallabytoken.com/v1", family: "openai", env: ["WALLABY_API_KEY"], models: ["moonshotai/kimi-k3"], popular: false }, { id: "xiaomi", name: "Xiaomi", api: "https://api.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2-flash", "mimo-v2.5", "mimo-v2-omni", "mimo-v2.6-pro-ultraspeed", "mimo-v2-pro", "mimo-v2.5-pro", "mimo-v2.6-flash"], popular: false }, { id: "xiaomi-token-plan-cn", name: "Xiaomi Token Plan (China)", api: "https://token-plan-cn.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2.5", "mimo-v2.5-tts-voicedesign", "mimo-v2.5-tts", "mimo-v2-pro", "mimo-v2-tts", "mimo-v2.5-pro", "mimo-v2.6-flash"], popular: false }, { id: "xiaomi-token-plan-ams", name: "Xiaomi Token Plan (Europe)", api: "https://token-plan-ams.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.5-tts-voiceclone", "mimo-v2.5-pro", "mimo-v2-tts", "mimo-v2-pro", "mimo-v2.5-tts", "mimo-v2.5-tts-voicedesign"], popular: false }, { id: "xiaomi-token-plan-sgp", name: "Xiaomi Token Plan (Singapore)", api: "https://token-plan-sgp.xiaomimimo.com/v1", family: "openai", env: ["XIAOMI_API_KEY"], models: ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.5-tts-voiceclone", "mimo-v2.5-pro", "mimo-v2-tts", "mimo-v2-pro", "mimo-v2.5-tts", "mimo-v2.5-tts-voicedesign"], popular: false }, { id: "xpersona", name: "Xpersona", api: "https://www.xpersona.co/v1", family: "openai", env: ["XPERSONA_API_KEY"], models: ["gpt-5.4", "claude-haiku-4-5", "xpersona-frieren-coder", "gpt-5.6", "xpersona-gpt-5.5", "gemini-3.5-flash", "claude-fable-5", "gpt-5.4-mini"], popular: false }, { id: "zai", name: "Z.AI", api: "https://api.z.ai/api/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-4.6v", "glm-4.5", "glm-5v-turbo", "glm-5.3-flash", "glm-4.6", "glm-5", "glm-4.6v-flash", "glm-4.5v"], popular: false }, { id: "zai-coding-plan", name: "Z.AI Coding Plan", api: "https://api.z.ai/api/coding/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-5.3-flash", "glm-5.3-highspeed", "glm-5.2-highspeed", "glm-4.7", "glm-5.2", "glm-5-turbo", "glm-5.3"], popular: false }, { id: "zeldoc", name: "Zeldoc", api: "https://api.zeldoc.ai/v1", family: "openai", env: ["ZELDOC_API_KEY"], models: ["zdev"], popular: false }, { id: "zenifra", name: "Zenifra", api: "https://ai.zenifra.com/v1", family: "openai", env: ["ZENIFRA_AI_KEY"], models: ["alibaba/qwen3.6-35b-a3b"], popular: false }, { id: "zenmux", name: "ZenMux", api: "https://zenmux.ai/api/v1", family: "openai", env: ["ZENMUX_API_KEY"], models: ["anthropic/claude-opus-4.1", "anthropic/claude-opus-4.5", "anthropic/claude-opus-4.6", "anthropic/claude-3.5-haiku", "anthropic/claude-opus-4.7", "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-5-free", "anthropic/claude-haiku-4.5"], popular: false }, { id: "zhipuai", name: "Zhipu AI", api: "https://open.bigmodel.cn/api/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-5v-turbo", "glm-5.3-flash", "glm-5", "glm-5.3-flashx", "glm-5.2", "glm-5.1", "glm-5.3", "glm-4.5-air"], popular: false }, { id: "zhipuai-coding-plan", name: "Zhipu AI Coding Plan", api: "https://open.bigmodel.cn/api/coding/paas/v4", family: "openai", env: ["ZHIPU_API_KEY"], models: ["glm-5.3-flash", "glm-5.3-highspeed", "glm-5.3", "glm-4.6v"], popular: true }] };
-
-// ui/agent-store.js
-var AGENT_PROVIDERS = [
-  { id: "codex", label: "ChatGPT", blurb: "OpenAI Codex CLI" },
-  { id: "claude", label: "Claude Code", blurb: "Anthropic Claude Code" },
-  { id: "opencode", label: "OpenCode", blurb: "OpenCode CLI" },
-  { id: "antigravity", label: "Antigravity", blurb: "Google Antigravity\uFF08agy\uFF09" }
-];
-function providerCatalog() {
-  return providers_catalog_default;
-}
-function catalogProvider(id) {
-  return providers_catalog_default.providers.find((p) => p.id === id) || null;
-}
-function settingsSection({ title, control, className = "", action = "" }) {
-  const head = title || action ? `<div class="settings-section-head">${title ? `<h3 class="settings-section-title">${esc2(title)}</h3>` : ""}${action}</div>` : "";
-  return `<section class="settings-section ${className}">${head}<div class="settings-section-control">${control}</div></section>`;
-}
-function settingsPanel(inner, className = "") {
-  return `<div class="settings-panel ${className}">${inner}</div>`;
-}
-function settingsField(label, controlHtml) {
-  return `<label class="settings-field"><span class="settings-field-label">${esc2(label)}</span>${controlHtml}</label>`;
-}
-function agentLogoSvg(id, size = 28) {
-  const extensions = {
-    codex: "png",
-    claude: "ico",
-    opencode: "svg",
-    antigravity: "ico"
-  };
-  return extensions[id] ? `<img src="assets/agents/${id}.${extensions[id]}" width="${size}" height="${size}" style="object-fit:contain" alt="">` : "";
-}
-function agentInstalled(st, id) {
-  if (st.agents?.[id]) return true;
-  ensureAgentHttpStore(st);
-  const cfg = st.agentHttp?.[id];
-  return !!(cfg && String(cfg.apiKey || "").trim());
-}
-function ensureAgentsEnabledStore(st) {
-  if (!st.agentsEnabled || typeof st.agentsEnabled !== "object")
-    st.agentsEnabled = {};
-}
-function agentEnabled(st, id) {
-  ensureAgentsEnabledStore(st);
-  return st.agentsEnabled[id] !== false;
-}
-function ensureAgentHttpStore(st) {
-  if (!st.agentHttp || typeof st.agentHttp !== "object") st.agentHttp = {};
-}
-function getAgentHttp(st, provider) {
-  ensureAgentHttpStore(st);
-  return st.agentHttp[provider] || { baseURL: "", apiKey: "" };
-}
-function setAgentHttp(st, provider, cfg) {
-  ensureAgentHttpStore(st);
-  st.agentHttp = { ...st.agentHttp, [provider]: { baseURL: "", apiKey: "", ...cfg } };
-}
-function removeAgentHttp(st, provider) {
-  ensureAgentHttpStore(st);
-  ensureAgentModelsStore(st);
-  ensureAgentsEnabledStore(st);
-  delete st.agentHttp[provider];
-  if (st.agentModels) delete st.agentModels[provider];
-  if (st.agents) delete st.agents[provider];
-  if (st.agentsEnabled) delete st.agentsEnabled[provider];
-  if (st.provider === provider) {
-    const fallback = [...AGENT_PROVIDERS, ...connectedHttpProviders(st)].find(
-      (p) => agentInstalled(st, p.id) && agentEnabled(st, p.id)
-    ) || AGENT_PROVIDERS[0];
-    st.provider = fallback?.id || "codex";
-    st.model = "";
-  }
-}
-function connectedHttpProviders(st) {
-  ensureAgentHttpStore(st);
-  return Object.keys(st.agentHttp).map((id) => providerMeta(st, id)).filter((p) => p?.http);
-}
-function connectedAgentProviders(st) {
-  return [...AGENT_PROVIDERS, ...connectedHttpProviders(st)];
-}
-function providerMeta(st, id) {
-  const cli = AGENT_PROVIDERS.find((x) => x.id === id);
-  if (cli) return cli;
-  ensureAgentHttpStore(st);
-  const cfg = st.agentHttp?.[id];
-  const cat = catalogProvider(id);
-  if (!cfg && !cat) return null;
-  return {
-    id,
-    label: cfg?.label || cat?.name || id,
-    blurb: "HTTP \u76F4\u8C03\uFF08\u9700 API Key\uFF09",
-    http: true,
-    family: cfg?.family || cat?.family || "openai"
-  };
-}
-function installedAgentProviders(st) {
-  return connectedAgentProviders(st).filter((p) => agentInstalled(st, p.id));
-}
-function selectableAgentProviders(st) {
-  return installedAgentProviders(st).filter((p) => agentEnabled(st, p.id));
-}
-function railProviderId(st) {
-  const selectable = selectableAgentProviders(st);
-  if (selectable.some((p) => p.id === st.provider)) return st.provider;
-  return selectable[0]?.id || st.provider;
-}
-function railModelLabel(st, provider = railProviderId(st)) {
-  if (provider === st.provider && st.model) return st.model;
-  if (provider === st.provider) return "\u9ED8\u8BA4";
-  const p = providerMeta(st, provider);
-  return p?.label || "\u9009\u62E9\u6A21\u578B";
-}
-function ensureAgentModelsStore(st) {
-  if (!st.agentModels || typeof st.agentModels !== "object")
-    st.agentModels = {};
-}
-function getAgentModelList(st, provider) {
-  ensureAgentModelsStore(st);
-  const list2 = st.agentModels[provider];
-  return Array.isArray(list2) ? list2.filter(Boolean) : [];
-}
-function setAgentModelList(st, provider, list2) {
-  ensureAgentModelsStore(st);
-  st.agentModels = {
-    ...st.agentModels,
-    [provider]: [...new Set(list2.map((x) => String(x).trim()).filter(Boolean))]
-  };
-}
-function agentSuggestionIds(st, provider, discovered = []) {
-  const saved = getAgentModelList(st, provider);
-  return [.../* @__PURE__ */ new Set([...discovered, ...saved])];
-}
-function agentListItemHtml(st, p) {
-  const installed = agentInstalled(st, p.id);
-  const enabled2 = agentEnabled(st, p.id);
-  const isDefault = st.provider === p.id;
-  const status = installed ? "\u5DF2\u5B89\u88C5" : p.http ? "\u672A\u914D\u7F6E" : "\u672A\u5B89\u88C5";
-  return `<div class="agent-list-item ${isDefault ? "is-default" : ""} ${installed ? "" : "is-missing"} ${enabled2 ? "" : "is-off"}" data-open-agent="${p.id}" role="button" tabindex="0">
-  <div class="agent-card-logo">${agentLogoSvg(p.id)}</div>
-  <span class="agent-list-main">
-    <span class="agent-card-title">
-      <strong>${esc2(p.label)}</strong>
-      ${isDefault ? `<span class="agent-badge agent-badge-default">\u9ED8\u8BA4</span>` : ""}
-      <span class="agent-badge ${installed ? "agent-badge-ok" : "agent-badge-miss"}">${status}</span>
-      ${enabled2 ? "" : `<span class="agent-badge agent-badge-off">\u5DF2\u5173\u95ED</span>`}
-    </span>
-    <span class="agent-card-blurb">${esc2(installed ? p.blurb : p.http ? `${p.blurb}\uFF1A\u586B\u5199 API Key \u540E\u9009\u62E9\u6A21\u578B` : p.blurb)}</span>
-  </span>
-  <label class="agent-switch" title="${enabled2 ? "\u5173\u95ED\u540E\u5BF9\u8BDD\u4E2D\u4E0D\u53EF\u9009" : "\u542F\u7528\u4EE5\u5728\u5BF9\u8BDD\u4E2D\u9009\u62E9"}">
-    <input type="checkbox" role="switch" data-agent-enable="${p.id}" ${enabled2 ? "checked" : ""} aria-label="${enabled2 ? "\u5173\u95ED" : "\u542F\u7528"} ${esc2(p.label)}">
-    <span class="agent-switch-track" aria-hidden="true"></span>
-  </label>
-  ${p.http ? `<button type="button" class="ghost agent-remove-btn" data-agent-remove="${p.id}" title="\u79FB\u9664\u8BE5\u4F9B\u5E94\u5546">\u79FB\u9664</button>` : ""}
-  <span class="account-list-chevron" aria-hidden="true">\u203A</span>
-</div>`;
-}
-function agentHttpPanelHtml(st, p, info = null) {
-  const cfg = getAgentHttp(st, p.id);
-  const cat = catalogProvider(p.id);
-  const masked = cfg.apiKey ? "\u2022\u2022\u2022\u2022" + String(cfg.apiKey).slice(-4) : "";
-  const base2 = cfg.baseURL || cat?.api || "";
-  const hasKey = !!String(cfg.apiKey || "").trim();
-  const codingHint = /zai-coding-plan|zhipuai-coding-plan/.test(p.id) || /coding\/paas/i.test(base2) ? `<p class="settings-hint">\u667A\u8C31 / Z.AI Coding Plan\uFF1A\u56FD\u5185\u7528 <code>https://open.bigmodel.cn/api/coding/paas/v4</code>\uFF0C\u56FD\u9645\u7528 <code>https://api.z.ai/api/coding/paas/v4</code>\uFF1B\u987B\u7528\u7F16\u7A0B\u5957\u9910\u4E13\u7528 Key\u3002</p>` : "";
-  const catalogModels = [.../* @__PURE__ */ new Set([...cat?.models || [], ...info?.models || [], ...cfg.models || []])];
-  if (st.provider === p.id && st.model) setAgentModelList(st, p.id, [.../* @__PURE__ */ new Set([st.model, ...getAgentModelList(st, p.id)])]);
-  const saved = getAgentModelList(st, p.id);
-  const suggestions = [.../* @__PURE__ */ new Set([...catalogModels, ...saved])];
-  const list2 = saved.length ? saved : hasKey ? catalogModels.slice(0, 8) : [];
-  const rows = list2.length ? list2.map((m) => {
-    const active = st.provider === p.id && st.model === m;
-    const verified = catalogModels.includes(m);
-    return `<li class="agent-model-item ${active ? "is-active" : ""}" data-model-row="${esc2(m)}">
-            <code class="agent-model-id">${esc2(m)}</code>${verified ? "" : `<span class="agent-badge">\u81EA\u5B9A\u4E49 \xB7 \u672A\u6838\u9A8C</span>`}
-            ${active ? `<span class="agent-badge agent-badge-default">\u4F7F\u7528\u4E2D</span>` : `<button type="button" class="ghost" data-agent-use="${p.id}" data-model="${esc2(m)}" ${hasKey ? "" : "disabled"}>\u4F7F\u7528</button>`}
-            <button type="button" class="ghost" data-agent-test-model="${p.id}" data-model="${esc2(m)}" ${hasKey ? "" : "disabled"}>\u6D4B\u8BD5</button>
-            <button type="button" class="ghost" data-agent-remove-model="${p.id}" data-model="${esc2(m)}">\u79FB\u9664</button>
-            <span class="agent-model-row-status" data-model-status="${esc2(m)}" role="status"></span>
-          </li>`;
-  }).join("") : `<li class="agent-model-empty settings-hint">${hasKey ? "\u5C1A\u672A\u6DFB\u52A0\u6A21\u578B\u3002\u4ECE\u4E0B\u65B9\u9009\u62E9\u6A21\u578B ID\uFF0C\u6216\u624B\u586B\u540E\u70B9\u300C\u6DFB\u52A0\u300D\u3002" : "\u5148\u5728\u4E0A\u65B9\u586B\u5199 API Key \u5E76\u4FDD\u5B58\uFF0C\u518D\u6DFB\u52A0\u6216\u9009\u62E9\u6A21\u578B\u3002"}</li>`;
-  return `<div class="agent-model-panel">
-    <p class="settings-hint">HTTP \u76F4\u8C03\uFF0C\u65E0\u9700 CLI\u3002Key \u4EC5\u5B58\u672C\u5730\uFF0C\u4E0D\u4E0A\u4F20\u3002</p>
-    ${codingHint}
-    <label class="settings-field"><span class="settings-field-label">Base URL</span><input class="agent-model-input" data-agent-http-base="${p.id}" value="${esc2(base2)}" placeholder="${esc2(cat?.api || "https://api.example.com/v1")}" autocomplete="off"></label>
-    <label class="settings-field"><span class="settings-field-label">API Key${masked ? `\uFF08\u5DF2\u5B58 ${esc2(masked)}\uFF09` : ""}</span><input class="agent-model-input" type="password" data-agent-http-key="${p.id}" ${masked ? `value="${esc2(masked)}" data-key-saved="1" data-key-mask="${esc2(masked)}"` : ""} placeholder="${masked ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u6539\u52A8" : "\u7C98\u8D34 API Key"}" autocomplete="off"></label>
-    <div class="agent-card-actions"><button type="button" class="primary" data-agent-http-save="${p.id}">\u4FDD\u5B58</button><button type="button" class="ghost" data-agent-test-default="${p.id}" ${hasKey ? "" : "disabled"}>\u6D4B\u8BD5\u8FDE\u901A</button><button type="button" class="ghost agent-danger" data-agent-remove="${p.id}">\u79FB\u9664\u4F9B\u5E94\u5546</button></div>
-    <span class="agent-model-row-status" data-model-status="__http__" role="status"></span>
-    <p class="settings-hint" role="status">${esc2(info?.source || (catalogModels.length ? `\u9884\u7F6E\u6A21\u578B ${catalogModels.length} \u4E2A` : "\u5C1A\u672A\u8BFB\u53D6\u6A21\u578B\u76EE\u5F55"))}${info?.checkedAt ? ` \xB7 ${new Date(info.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}</p>
-    ${info?.error || info?.notice ? `<p class="settings-hint">${esc2(info.error || info.notice)}</p>` : ""}
-    <div class="agent-model-add">
-      <select class="agent-model-select" data-agent-preset="${p.id}" aria-label="\u5E38\u7528\u6A21\u578B">
-        <option value="">\u9009\u62E9\u6A21\u578B ID</option>
-        ${suggestions.map((m) => `<option value="${esc2(m)}">${esc2(m)}${catalogModels.includes(m) ? "" : " \xB7 \u5DF2\u4FDD\u5B58\uFF0C\u672A\u6838\u9A8C"}</option>`).join("")}
-      </select>
-      <input class="agent-model-input" data-agent-pick="${p.id}" placeholder="\u6216\u624B\u52A8\u8F93\u5165\u6A21\u578B ID" autocomplete="off">
-      <button type="button" class="primary" data-agent-add-model="${p.id}">\u6DFB\u52A0</button>
-    </div>
-    <ul class="agent-model-list">${rows}</ul>
-  </div>`;
-}
-function agentModelsPanelHtml(st, p, info) {
-  if (p.http) return agentHttpPanelHtml(st, p, info);
-  const installed = agentInstalled(st, p.id);
-  if (!installed) {
-    return `<p class="settings-hint">\u5B89\u88C5\u5E76\u767B\u5F55\u5BF9\u5E94 CLI \u540E\uFF0C\u53EF\u6DFB\u52A0\u6A21\u578B\u5E76\u9010\u4E00\u6D4B\u8BD5\u8FDE\u901A\u3002</p>`;
-  }
-  if (p.id === "zcode" || info?.selectable === false) {
-    const current2 = info?.current || "";
-    return `<div class="agent-model-panel">
-      <p class="settings-hint">${current2 ? `CLI \u9ED8\u8BA4\u6A21\u578B\uFF1A<code>${esc2(current2)}</code>` : esc2(info?.error || "\u672A\u80FD\u8BFB\u53D6\u9ED8\u8BA4\u6A21\u578B")}</p>
-      <p class="settings-hint">${esc2(p.label)} \u6CBF\u7528 CLI \u9ED8\u8BA4\u6A21\u578B\uFF0C\u8FDE\u901A\u6027\u8BF7\u7528\u53F3\u4E0A\u89D2\u300C\u6D4B\u8BD5\u9ED8\u8BA4\u300D\u3002</p>
-    </div>`;
-  }
-  const saved = getAgentModelList(st, p.id);
-  if (!saved.length && st.provider === p.id && st.model) {
-    setAgentModelList(st, p.id, [st.model]);
-  }
-  const list2 = getAgentModelList(st, p.id);
-  const suggestions = agentSuggestionIds(st, p.id, info?.models || []);
-  const rows = list2.length ? list2.map((m) => {
-    const active = st.provider === p.id && st.model === m;
-    return `<li class="agent-model-item ${active ? "is-active" : ""}" data-model-row="${esc2(m)}">
-            <code class="agent-model-id">${esc2(m)}</code>${!(info?.models || []).includes(m) ? `<span class="agent-badge">\u81EA\u5B9A\u4E49 \xB7 \u672A\u6838\u9A8C</span>` : ""}
-            ${active ? `<span class="agent-badge agent-badge-default">\u4F7F\u7528\u4E2D</span>` : `<button type="button" class="ghost" data-agent-use="${p.id}" data-model="${esc2(m)}">\u4F7F\u7528</button>`}
-            <button type="button" class="ghost" data-agent-test-model="${p.id}" data-model="${esc2(m)}">\u6D4B\u8BD5</button>
-            <button type="button" class="ghost" data-agent-remove-model="${p.id}" data-model="${esc2(m)}">\u79FB\u9664</button>
-            <span class="agent-model-row-status" data-model-status="${esc2(m)}" role="status"></span>
-          </li>`;
-  }).join("") : `<li class="agent-model-empty settings-hint">\u5C1A\u672A\u6DFB\u52A0\u6A21\u578B\u3002\u4ECE\u4E0B\u65B9\u9009\u62E9\u6A21\u578B ID\uFF0C\u6216\u624B\u586B\u540E\u70B9\u300C\u6DFB\u52A0\u300D\u3002</li>`;
-  return `<div class="agent-model-panel">
-    <p class="settings-hint" role="status">${esc2(info?.source || "\u5C1A\u672A\u8BFB\u53D6\u6A21\u578B\u76EE\u5F55")}${info?.checkedAt ? ` \xB7 ${new Date(info.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}${info?.stale ? " \xB7 \u4E0A\u6B21\u6210\u529F\u7ED3\u679C" : ""}</p>
-    ${info?.error || info?.notice ? `<p class="settings-hint">${esc2(info.error || info.notice)}</p>` : ""}
-    <div class="agent-card-actions"><button type="button" class="ghost" data-agent-refresh="${p.id}">\u5237\u65B0\u6A21\u578B</button><button type="button" class="ghost" data-agent-cli-default="${p.id}">\u4F7F\u7528 CLI \u9ED8\u8BA4\u6A21\u578B</button></div>
-    <div class="agent-model-add">
-      <select class="agent-model-select" data-agent-preset="${p.id}" aria-label="\u5E38\u7528\u6A21\u578B">
-        <option value="">\u9009\u62E9\u6A21\u578B ID</option>
-        ${suggestions.map((m) => `<option value="${esc2(m)}">${esc2(m)}${!(info?.models || []).includes(m) ? " \xB7 \u5DF2\u4FDD\u5B58\uFF0C\u672A\u6838\u9A8C" : ""}</option>`).join("")}
-      </select>
-      <input class="agent-model-input" data-agent-pick="${p.id}" placeholder="\u6216\u624B\u52A8\u8F93\u5165\u6A21\u578B ID" autocomplete="off">
-      <button type="button" class="primary" data-agent-add-model="${p.id}">\u6DFB\u52A0</button>
-    </div>
-    <ul class="agent-model-list">${rows}</ul>
-  </div>`;
 }
 
 // ui/provider-connect.js
@@ -32242,7 +33397,7 @@ function protectStructure(oldText, nextText) {
   const missingImgs = [...new Set(imgs)].filter((s) => !next2.includes(s));
   if (missingImgs.length) {
     next2 += (next2.endsWith("\n") ? "" : "\n") + "\n" + missingImgs.join("\n") + "\n";
-    dropped.push(`\u5DF2\u4FDD\u62A4\u914D\u56FE ${missingImgs.length} \u5F20\uFF08\u6539\u540E\u7A3F\u8BEF\u5220\uFF0C\u5DF2\u81EA\u52A8\u4FDD\u7559\u5728\u539F\u6587\u4F4D\u7F6E\u9644\u8FD1\uFF09`);
+    dropped.push(`\u5DF2\u4FDD\u62A4\u914D\u56FE ${fmtCount(missingImgs.length)} \u5F20\uFF08\u6539\u540E\u7A3F\u8BEF\u5220\uFF0C\u5DF2\u81EA\u52A8\u4FDD\u7559\u5728\u539F\u6587\u4F4D\u7F6E\u9644\u8FD1\uFF09`);
   }
   const heads = String(oldText || "").split("\n").filter((l) => /^#{1,6}\s/.test(l.trim()));
   const missingHeads = [...new Set(heads)].filter((s) => !next2.includes(s.trim()));
@@ -32299,7 +33454,7 @@ function reviewPageHTML(plan, docTitle) {
     }
     return `<section class="review-block" data-review-hunk="${esc2(h2.id)}"><div class="review-new"><div class="review-new-body" contenteditable="true" role="textbox" aria-label="\u6539\u540E\u6B63\u6587\uFF0C\u53EF\u76F4\u63A5\u7F16\u8F91" data-placeholder="\uFF08\u5DF2\u5220\u9664\uFF09" data-review-edit="${esc2(h2.id)}" title="\u70B9\u51FB\u76F4\u63A5\u7F16\u8F91">${reviewNewHTML(h2)}</div><div class="review-float" role="group" aria-label="\u7B2C ${i + 1} \u5904\u4FEE\u6539\u64CD\u4F5C"><button type="button" class="review-ok" data-review-accept="${esc2(h2.id)}" title="\u63A5\u53D7\u672C\u5904\uFF08A\uFF09">\u2713</button><button type="button" class="review-no" data-review-reject="${esc2(h2.id)}" title="\u62D2\u7EDD\u672C\u5904\uFF08X\uFF09">\xD7</button></div></div><div class="review-old"><span class="review-old-plain">${reviewPlainHTML(h2.old)}</span><span class="review-old-diff">${reviewOldDiffHTML(h2)}</span></div></section>`;
   }).join("");
-  return `<div id="inline-review-list" class="review-page"><h1 class="review-title">${esc2(docTitle || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="review-article">${body}</div></div>`;
+  return `<div id="inline-review-list" class="review-page"><h1 class="review-title">${esc2(draftDisplayTitle(docTitle))}</h1><div class="review-article">${body}</div></div>`;
 }
 function summarizeRewrite(plan) {
   const hunks = (plan?.hunks || []).filter((h2) => h2.kind === "change");
@@ -32319,7 +33474,7 @@ function summarizeRewrite(plan) {
   else reasons.push("\u539F\u6587 Markdown\u3001\u6807\u9898\u5C42\u7EA7\u4E0E\u914D\u56FE\u5747\u5DF2\u4FDD\u7559\uFF0C\u672A\u52A8\u5927\u7ED3\u6784");
   const first2 = hunks[0]?.next?.trim().split("\n").find(Boolean) || "";
   const excerpt = first2.length > 48 ? first2.slice(0, 48) + "\u2026" : first2;
-  return `\u5BA1\u9605\u603B\u7ED3\uFF1A\u5171 ${n} \u5904\u4FEE\u6539\uFF08\u65B0\u589E\u7EA6 ${add} \u5B57 / \u539F\u6587\u7EA6 ${del2} \u5B57\uFF09\u3002${reasons.join("\uFF1B")}\u3002${excerpt ? `\u4F8B\u5982\uFF1A\u201C${excerpt}\u201D\u3002` : ""}\u539F\u6587\u672A\u88AB\u8986\u76D6\uFF0C\u53EF\u9010\u6761\u63A5\u53D7 / \u62D2\u7EDD\uFF0C\u5B8C\u6210\u540E\u70B9\u5BA1\u9605\u6761\u300C\u5B8C\u6210\u300D\u3002`;
+  return `\u5BA1\u9605\u603B\u7ED3\uFF1A\u5171 ${fmtCount(n)} \u5904\u4FEE\u6539\uFF08\u65B0\u589E\u7EA6 ${fmtCount(add)} \u5B57 / \u539F\u6587\u7EA6 ${fmtCount(del2)} \u5B57\uFF09\u3002${reasons.join("\uFF1B")}\u3002${excerpt ? `\u4F8B\u5982\uFF1A\u201C${excerpt}\u201D\u3002` : ""}\u539F\u6587\u672A\u88AB\u8986\u76D6\uFF0C\u53EF\u9010\u6761\u63A5\u53D7 / \u62D2\u7EDD\uFF0C\u5B8C\u6210\u540E\u70B9\u5BA1\u9605\u6761\u300C\u5B8C\u6210\u300D\u3002`;
 }
 
 // fixtures/review-demo.json
@@ -32338,6 +33493,9 @@ var metricsSort = "\u9605\u8BFB";
 var publishedSelection = /* @__PURE__ */ new Set();
 var materialsFilter = "all";
 var galleryFilter = "";
+var materialsTab = "images";
+var materialsCount = null;
+var materialsSeq = 0;
 var docStore = createDocStore({
   getState: () => state,
   getCurrent: () => current,
@@ -32415,6 +33573,13 @@ var selectionDragging = false;
 var dirty = false;
 var agentMode = "chat";
 var draftProjects = [];
+var calBusy = null;
+var calYear = 0;
+var calMonth = 0;
+var calScope = "account";
+var calSelected = null;
+var calFocus = "";
+var publishedBack = "dashboard";
 var collapsedProjects = /* @__PURE__ */ new Set();
 var streamText = "";
 var streamThinking = false;
@@ -32539,9 +33704,16 @@ function ensureXDocTitle() {
   if (!fillTitleFromBody(current, X_TITLE_MAX)) return false;
   const input = $("#title");
   if (input) input.value = current.title;
+  fitTitle();
   const lead = $("#main .dashboard-tagline");
-  if (lead) lead.textContent = current.title || PLACEHOLDER_TITLE;
+  if (lead) lead.textContent = draftDisplayTitle(current.title);
   return true;
+}
+function fitTitle() {
+  const el = $("#title");
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = el.scrollHeight + "px";
 }
 async function persist() {
   ensureXDocTitle();
@@ -32573,7 +33745,7 @@ function showSaveConflictDialog(msg) {
       await applyAccountState(result);
       toast("\u5DF2\u4ECE\u78C1\u76D8\u91CD\u65B0\u52A0\u8F7D");
     } catch (err) {
-      toast(err.message);
+      toastError(err, "\u5237\u65B0\u5931\u8D25");
     }
   };
 }
@@ -32642,7 +33814,7 @@ function render2() {
   if (page !== "published-preview") publishedPreview = null;
   $("#app").innerHTML = `<aside class="sidebar"><div class="account">${accountList().map(
     (a) => `<button type="button" class="account-avatar-btn ${sameAccount(account, a.id) ? "active" : ""}" data-account="${esc2(a.id)}" title="${esc2(a.label)}" aria-label="${esc2(a.label)}">${accountAvatarHtml(a)}</button>`
-  ).join("") || `<p class="account-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p>`}</div><nav><button data-page="dashboard" class="${page === "dashboard" || page === "published-preview" ? "chosen" : ""}">${I.dashboard()} <span>\u4EEA\u8868\u76D8</span></button><button data-page="topics" class="${page === "topics" ? "chosen" : ""}">${I.lightbulb()} <span>\u7075\u611F\u5E93</span></button><button data-page="materials" class="${page === "materials" ? "chosen" : ""}">${I.library()} <span>\u7D20\u6750\u5E93</span></button><button data-page="gallery" class="${page === "gallery" ? "chosen" : ""}">${I.gallery()} <span>\u753B\u5ECA</span></button><button data-page="settings" class="${page === "settings" || page === "account" ? "chosen" : ""}">${I.settings()} <span>\u8BBE\u7F6E</span></button></nav><div class="list-head">\u6211\u7684\u8349\u7A3F <span class="list-head-actions"><button type="button" id="new-folder" title="\u65B0\u5EFA\u6587\u4EF6\u5939" aria-label="\u65B0\u5EFA\u6587\u4EF6\u5939">${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="\u65B0\u5EFA\u6587\u7AE0" aria-label="\u65B0\u5EFA\u6587\u7AE0">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(
+  ).join("") || `<p class="account-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p>`}</div><nav><button data-page="overview" class="${page === "overview" || page === "published-preview" && publishedBack === "overview" ? "chosen" : ""}">${I.overview()} <span>\u603B\u89C8</span></button><button data-page="dashboard" class="${page === "dashboard" || page === "published-preview" && publishedBack === "dashboard" ? "chosen" : ""}">${I.dashboard()} <span>\u4EEA\u8868\u76D8</span></button><button data-page="calendar" class="${page === "calendar" || page === "published-preview" && publishedBack === "calendar" ? "chosen" : ""}">${I.calendar()} <span>\u65E5\u5386</span></button><button data-page="topics" class="${page === "topics" ? "chosen" : ""}">${I.lightbulb()} <span>\u7075\u611F\u5E93</span></button><button data-page="materials" class="${page === "materials" ? "chosen" : ""}">${I.library()} <span>\u7D20\u6750\u5E93</span></button><button data-page="settings" class="${page === "settings" || page === "account" ? "chosen" : ""}">${I.settings()} <span>\u8BBE\u7F6E</span></button></nav><div class="list-head">\u6211\u7684\u8349\u7A3F <span class="list-head-actions"><button type="button" id="new-folder" title="\u65B0\u5EFA\u6587\u4EF6\u5939" aria-label="\u65B0\u5EFA\u6587\u4EF6\u5939">${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="\u65B0\u5EFA\u6587\u7AE0" aria-label="\u65B0\u5EFA\u6587\u7AE0">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(
     state.documents.filter(
       (d) => sameAccount(d.account, account) && d.status !== "final" && d.status !== "archive"
     ),
@@ -32666,10 +33838,11 @@ function render2() {
   clearAsterRail();
   if (page === "write") renderWrite();
   else if (page === "dashboard") renderDashboard();
+  else if (page === "calendar") renderCalendarPage();
+  else if (page === "overview") renderOverviewPage();
   else if (page === "published-preview") renderPublishedPreview();
   else if (page === "topics") renderTopics();
   else if (page === "materials") renderMaterials();
-  else if (page === "gallery") renderGallery();
   else if (page === "account") renderAccountDetail();
   else if (page === "agent") renderAgentDetail();
   else renderSettings();
@@ -32682,6 +33855,7 @@ function render2() {
       sync();
       persist();
       page = b.dataset.page;
+      if (page === "calendar") resetCalendarView("account");
       render2();
     }
   );
@@ -32689,14 +33863,7 @@ function render2() {
     b.onclick = async () => {
       if (page === "account" && saveProfileEditor && !await saveProfileEditor())
         return;
-      sync();
-      persist();
-      account = b.dataset.account;
-      publishedSelection = /* @__PURE__ */ new Set();
-      current = state.documents.find((d) => sameAccount(d.account, account));
-      pending = null;
-      loadCollapsedProjects();
-      await refreshDraftProjects();
+      await switchAccount(b.dataset.account);
       render2();
     };
     b.oncontextmenu = (e) => {
@@ -32722,12 +33889,7 @@ function render2() {
     (b) => b.onclick = async () => {
       if (page === "account" && saveProfileEditor && !await saveProfileEditor())
         return;
-      sync();
-      persist();
-      current = state.documents.find((d) => d.id === b.dataset.id);
-      page = "write";
-      pending = null;
-      render2();
+      await openDraft(b.dataset.id);
     }
   );
   $("#new").onclick = newDoc;
@@ -32889,7 +34051,7 @@ async function createDraftFolder() {
     render2();
     toast("\u5DF2\u521B\u5EFA\u6587\u4EF6\u5939");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u521B\u5EFA\u5931\u8D25");
   }
 }
 async function deleteDraftFolder(name) {
@@ -32899,7 +34061,7 @@ async function deleteDraftFolder(name) {
   ).length;
   const ok = count ? await askConfirm(
     "\u5220\u9664\u6587\u4EF6\u5939",
-    `\u300C${name}\u300D\u5185\u6709 ${count} \u7BC7\u8349\u7A3F\u3002\u5220\u9664\u6587\u4EF6\u5939\u5C06\u540C\u65F6\u6E05\u9664\u5176\u4E2D\u5168\u90E8\u6587\u4EF6\uFF0C\u4E14\u4E0D\u53EF\u6062\u590D\u3002\u786E\u5B9A\u7EE7\u7EED\uFF1F`
+    `\u300C${name}\u300D\u5185\u6709 ${fmtCount(count)} \u7BC7\u8349\u7A3F\u3002\u5220\u9664\u6587\u4EF6\u5939\u5C06\u540C\u65F6\u6E05\u9664\u5176\u4E2D\u5168\u90E8\u6587\u4EF6\uFF0C\u4E14\u4E0D\u53EF\u6062\u590D\u3002\u786E\u5B9A\u7EE7\u7EED\uFF1F`
   ) : await askConfirm("\u5220\u9664\u6587\u4EF6\u5939", `\u786E\u5B9A\u5220\u9664\u7A7A\u6587\u4EF6\u5939\u300C${name}\u300D\uFF1F`);
   if (!ok) return;
   sync();
@@ -32917,9 +34079,9 @@ async function deleteDraftFolder(name) {
     dirty = false;
     pending = null;
     render2();
-    toast(count ? `\u5DF2\u5220\u9664\u6587\u4EF6\u5939\u53CA ${count} \u7BC7\u8349\u7A3F` : "\u5DF2\u5220\u9664\u6587\u4EF6\u5939");
+    toast(count ? `\u5DF2\u5220\u9664\u6587\u4EF6\u5939\u53CA ${fmtCount(count)} \u7BC7\u8349\u7A3F` : "\u5DF2\u5220\u9664\u6587\u4EF6\u5939");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u5220\u9664\u5931\u8D25");
   }
 }
 async function moveDraftToProject(id, project) {
@@ -32943,7 +34105,7 @@ async function moveDraftToProject(id, project) {
     render2();
     toast(next2 ? `\u5DF2\u79FB\u5230\u300C${next2}\u300D` : "\u5DF2\u79FB\u5230\u6839\u76EE\u5F55");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u79FB\u52A8\u5931\u8D25");
   }
 }
 async function openComposerAddMenu(anchor) {
@@ -33052,7 +34214,7 @@ async function deleteDraft(id) {
     render2();
     toast("\u8349\u7A3F\u5DF2\u5220\u9664");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u5220\u9664\u5931\u8D25");
   }
 }
 function enhanceWechatPreview(root2 = $("#article-preview")) {
@@ -33200,7 +34362,7 @@ async function openVersionHistoryMenu() {
   try {
     current.snapshots = await api("versions", current.id);
   } catch (e) {
-    return toast(e.message);
+    return toastError(e, "\u8BFB\u53D6\u7248\u672C\u5386\u53F2\u5931\u8D25");
   }
   const anchor = $("#save-split");
   if (!anchor) return;
@@ -33260,37 +34422,62 @@ async function openVersionHistoryMenu() {
     window.addEventListener("resize", close2);
   }, 0);
 }
-function bindFinalize() {
-  const btn = $("#finalize");
-  if (!btn) return;
-  btn.onclick = async () => {
-    if (!current) return toast("\u8BF7\u5148\u6253\u5F00\u4E00\u7BC7\u8349\u7A3F");
-    if (busy) return toast("\u8BF7\u7B49\u5F85 AI \u5B8C\u6210\u540E\u518D\u53D1\u5E03");
-    sync();
-    ensureXDocTitle();
-    if (!await persist()) return;
-    try {
-      let result = await api("finalize", current.id);
-      if (isWeb() && result?.needsConfirmation) {
-        const ok = confirm(result.message + "\n\n" + result.detail);
-        if (!ok) return;
-        result = await api("finalize", {
-          id: current.id,
-          confirmed: true,
-          contentSnapshot: result.contentSnapshot
-        });
-      }
-      if (!result || result.needsConfirmation) return;
-      Object.assign(state, result);
-      current = state.documents.find((d) => sameAccount(d.account, account));
-      pending = null;
-      page = "dashboard";
-      render2();
-      toast("\u5DF2\u53D1\u5E03\u5E76\u79FB\u5165\u672C\u8D26\u53F7 Archive\uFF0C\u7248\u672C\u4E0E\u5BF9\u8BDD\u5DF2\u4FDD\u7559");
-    } catch (e) {
-      toast(e.message);
-    }
-  };
+function bindPublishButton() {
+  $("#finalize")?.addEventListener("click", () => publishDraft(current?.id));
+}
+async function publishDraft(id, onDone = null) {
+  const doc3 = state.documents.find((d) => d.id === id);
+  if (!doc3) return toast("\u8BF7\u5148\u6253\u5F00\u4E00\u7BC7\u8349\u7A3F");
+  if (busy) return toast("\u8BF7\u7B49\u5F85 AI \u5B8C\u6210\u540E\u518D\u53D1\u5E03");
+  sync();
+  ensureXDocTitle();
+  if (!await persist()) return;
+  try {
+    const step = await api("finalize", id);
+    if (!step?.needsConfirmation) return;
+    const picked = await askPublish({
+      title: step.title,
+      date: step.defaultDate,
+      syncGroup: step.syncGroup
+    });
+    if (!picked) return;
+    calBusy = { id, kind: "publish" };
+    if (page === "calendar") render2();
+    const result = await api("finalize", {
+      id,
+      confirmed: true,
+      contentSnapshot: step.contentSnapshot,
+      publishAt: picked.date
+    });
+    calBusy = null;
+    if (!onDone) page = "dashboard";
+    await applyAccountState(result);
+    if (!result.sync) toast("\u5DF2\u53D1\u5E03");
+    else if (result.sync.ok)
+      toast(`\u5DF2\u53D1\u5E03\uFF0C\u5E76\u5DF2\u540C\u6B65\u5230\u300C${result.sync.group}\u300D`);
+    else
+      toastError(result.sync.error, "\u5DF2\u53D1\u5E03\uFF0C\u4F46\u540C\u6B65\u5931\u8D25", {
+        action: { label: "\u91CD\u8BD5", run: () => retrySync(result.sync) }
+      });
+    if (onDone) onDone(result);
+  } catch (e) {
+    calBusy = null;
+    if (page === "calendar") render2();
+    toastError(e, "\u53D1\u5E03\u5931\u8D25");
+  }
+}
+async function retrySync(sync2) {
+  try {
+    await api("published-backup", {
+      rel: sync2.path,
+      destDir: state.groups?.[sync2.group]?.backupPath
+    });
+    toast(`\u5DF2\u540C\u6B65\u5230\u300C${sync2.group}\u300D`);
+  } catch (e) {
+    toastError(e, "\u5DF2\u53D1\u5E03\uFF0C\u4F46\u540C\u6B65\u5931\u8D25", {
+      action: { label: "\u91CD\u8BD5", run: () => retrySync(sync2) }
+    });
+  }
 }
 function syncAsterFace() {
   let face = "idle";
@@ -33469,7 +34656,7 @@ function bindArticleMaterialsPanel() {
               doc: doc3
             });
           } catch (e) {
-            toast(e.message);
+            toastError(e, "\u6253\u5F00\u5931\u8D25");
           }
         }
       );
@@ -33488,7 +34675,7 @@ function bindArticleMaterialsPanel() {
                   toast("\u7D20\u6750\u5DF2\u5220\u9664");
                   draw();
                 } catch (err) {
-                  toast(err.message);
+                  toastError(err, "\u5220\u9664\u5931\u8D25");
                 }
               }
             }
@@ -33496,7 +34683,7 @@ function bindArticleMaterialsPanel() {
         };
       });
     } catch (e) {
-      toast(e.message);
+      toastError(e, "\u5220\u9664\u5931\u8D25");
     }
   };
   const importFiles = async (files) => {
@@ -33510,7 +34697,7 @@ function bindArticleMaterialsPanel() {
       await draw();
       toast("\u5DF2\u5BFC\u5165 " + files.length + " \u4E2A\u6587\u4EF6");
     } catch (e) {
-      toast(e.message);
+      toastError(e, "\u5BFC\u5165\u5931\u8D25");
     } finally {
       if (uploadBtn?.isConnected) uploadBtn.disabled = false;
       panel?.classList.remove("is-uploading");
@@ -33523,7 +34710,7 @@ function bindArticleMaterialsPanel() {
       await uploadProjectFiles(doc3.id);
       await draw();
     } catch (e) {
-      toast(e.message);
+      toastError(e, "\u4E0A\u4F20\u5931\u8D25");
     } finally {
       if (uploadBtn.isConnected) uploadBtn.disabled = false;
     }
@@ -33589,9 +34776,9 @@ function renderPreviewInner() {
   previewDocId = current.id;
   removeArticleOutline();
   if (previewPane !== "social") previewPane = "wechat";
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(current.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button><button id="finalize" class="primary">\u5DF2\u53D1\u5E03</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${(/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN")} <span id="wordcount">${current.body.length} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(current.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
+  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button><button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${(/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN")} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(draftDisplayTitle(current.title))}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
   bindArticleHeader();
-  bindFinalize();
+  bindPublishButton();
   enhanceWechatPreview();
   $$("[data-preview-pane]").forEach((btn) => {
     btn.onclick = () => setPreviewPane(btn.dataset.previewPane);
@@ -33622,10 +34809,10 @@ function renderPublishedPreviewInner() {
   };
   const html2 = publishedSourceHTML(doc3.body);
   if (isXAccount()) {
-    $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${(doc3.body || "").length} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u8FD4\u56DE</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></section></div>`;
+    $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc3.body || "").length)} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u8FD4\u56DE</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></section></div>`;
     $("#layout").onclick = () => {
       publishedPreview = null;
-      page = "dashboard";
+      page = publishedBack;
       render2();
     };
     $("#published-to-draft").onclick = () => movePublishedToDraft(publishedPreview.path);
@@ -33634,10 +34821,10 @@ function renderPublishedPreviewInner() {
     return;
   }
   if (previewPane !== "social") previewPane = "wechat";
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${(doc3.body || "").length} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
+  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc3.body || "").length)} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
   $("#layout").onclick = () => {
     publishedPreview = null;
-    page = "dashboard";
+    page = publishedBack;
     render2();
   };
   $("#published-to-draft").onclick = () => movePublishedToDraft(publishedPreview.path);
@@ -33683,7 +34870,7 @@ function renderWriteInner() {
   const previewBtn = isXAccount() ? "" : `<button id="layout">\u9884\u89C8</button>`;
   const titlePlaceholder = isXAccount() ? "\u5E16\u6587\u9996\u53E5\uFF0C\u65B9\u4FBF\u68C0\u7D22" : "\u7ED9\u8FD9\u4E2A\u60F3\u6CD5\u8D77\u4E2A\u540D\u5B57";
   const bylineMeta = isXAccount() ? `<label class="publish-at-field"><span>\u53D1\u5E03\u65F6\u95F4</span><input type="date" id="publish-at" value="${esc2(current.publishAt || "")}" title="\u8BA1\u5212\u6216\u5B9E\u9645\u53D1\u5E03\u65E5\uFF0C\u5199\u5165 YAML\u300C\u53D1\u5E03\u65F6\u95F4\u300D"></label>` : `${(/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN")}`;
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(current.title || PLACEHOLDER_TITLE)}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">\u5DF2\u53D1\u5E03</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${bylineMeta} <span id="wordcount">${current.body.length} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="\u52A0\u7C97">${I.bold()}</button><button data-fmt="italic" title="\u659C\u4F53">${I.italic()}</button><button data-fmt="heading1" title="\u4E00\u7EA7\u6807\u9898">${I.h1()}</button><button data-fmt="heading" title="\u4E8C\u7EA7\u6807\u9898">${I.h2()}</button><button data-fmt="bulletList" title="\u5217\u8868">${I.list()}</button><button data-fmt="blockquote" title="\u5F15\u7528">${I.quote()}</button><button id="image" title="\u63D2\u5165\u56FE\u7247">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="\u6587\u7AE0\u5206\u7EC4" title="\u5206\u7EC4\u5F71\u54CD\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="\u5BA1\u9605" aria-haspopup="true" aria-expanded="false">${I.eye()} \u5BA1\u9605</button><div class="selection-bar" hidden><span id="selection-label">\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572</span><button id="tag-selection">${I.tags()} \u5F15\u7528\u9009\u6BB5</button></div></div><button id="focus" title="\u4E13\u6CE8">${I.focus()} \u4E13\u6CE8</button><button id="article-materials" title="\u672C\u6587\u7D20\u6750">${I.library()} \u7D20\u6750</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">\u5BA1\u9605\u4E2D</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">\u5168\u90E8\u63A5\u53D7</button><button type="button" data-inline="reject-all">\u5168\u90E8\u62D2\u7EDD</button><button type="button" data-inline="finish" class="primary">\u5B8C\u6210</button></div></div><article class="paper"><input id="title" placeholder="${esc2(titlePlaceholder)}" value="${esc2(current.title)}"><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD</span></button></div></div>`;
+  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="\u52A0\u7C97">${I.bold()}</button><button data-fmt="italic" title="\u659C\u4F53">${I.italic()}</button><button data-fmt="heading1" title="\u4E00\u7EA7\u6807\u9898">${I.h1()}</button><button data-fmt="heading" title="\u4E8C\u7EA7\u6807\u9898">${I.h2()}</button><button data-fmt="bulletList" title="\u5217\u8868">${I.list()}</button><button data-fmt="blockquote" title="\u5F15\u7528">${I.quote()}</button><button id="image" title="\u63D2\u5165\u56FE\u7247">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="\u6587\u7AE0\u5206\u7EC4" title="\u5206\u7EC4\u5F71\u54CD\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="\u5BA1\u9605" aria-haspopup="true" aria-expanded="false">${I.eye()} \u5BA1\u9605</button><div class="selection-bar" hidden><span id="selection-label">\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572</span><button id="tag-selection">${I.tags()} \u5F15\u7528\u9009\u6BB5</button></div></div><button id="focus" title="\u4E13\u6CE8">${I.focus()} \u4E13\u6CE8</button><button id="article-materials" title="\u672C\u6587\u7D20\u6750">${I.library()} \u7D20\u6750</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">\u5BA1\u9605\u4E2D</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">\u5168\u90E8\u63A5\u53D7</button><button type="button" data-inline="reject-all">\u5168\u90E8\u62D2\u7EDD</button><button type="button" data-inline="finish" class="primary">\u5B8C\u6210</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc2(titlePlaceholder)}" aria-label="\u6807\u9898" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
   syncAsterFace();
   const onSelectionScroll = () => {
@@ -33695,7 +34882,7 @@ function renderWriteInner() {
     content: current.richHTML ? sanitizeRichHTML(current.richHTML) : safeHTML(current.body),
     onUpdate() {
       sync();
-      $("#wordcount").textContent = current.body.length + " \u5B57";
+      $("#wordcount").textContent = fmtCount(current.body.length) + " \u5B57";
       changed();
     },
     onDestroy() {
@@ -33719,7 +34906,7 @@ function renderWriteInner() {
       selectedText = selectionContext?.text || "";
       const label = $("#selection-label");
       if (label)
-        label.textContent = selectedText ? "\u5DF2\u9009\u4E2D " + selectedText.length + " \u5B57" : "\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572";
+        label.textContent = selectedText ? "\u5DF2\u9009\u4E2D " + fmtCount(selectedText.length) + " \u5B57" : "\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572";
       if (!selectionDragging) placeSelectionFloat(e);
       else hideSelectionFloat();
       syncAsterFace();
@@ -33767,7 +34954,7 @@ function renderWriteInner() {
               await persist();
             }
           } catch (e) {
-            toast(e.message);
+            toastError(e, "\u63D2\u5165\u56FE\u7247\u5931\u8D25");
           }
         });
         return true;
@@ -33781,6 +34968,7 @@ function renderWriteInner() {
   hideSelectionFloat();
   window.addEventListener("scroll", onSelectionScroll, true);
   window.addEventListener("resize", onSelectionScroll);
+  window.addEventListener("resize", fitTitle);
   $("#article-materials").onclick = () => {
     if (assistantOpen && railMode === "materials") {
       assistantOpen = false;
@@ -33789,10 +34977,18 @@ function renderWriteInner() {
     }
     openArticleMaterials();
   };
+  $("#title").value = current.title;
   $("#title").oninput = (e) => {
     current.title = e.target.value;
+    fitTitle();
     changed();
   };
+  $("#title").onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    editor.commands.focus("start");
+  };
+  fitTitle();
   {
     const pub = $("#publish-at");
     if (pub) {
@@ -33825,7 +35021,7 @@ function renderWriteInner() {
         }
         toast(`\u5DF2\u521B\u5EFA\u5E76\u9009\u7528\u300C${name}\u300D`);
       } catch (err) {
-        toast(err.message || "\u521B\u5EFA\u5931\u8D25");
+        toastError(err, "\u521B\u5EFA\u5931\u8D25");
       }
       return;
     }
@@ -33871,7 +35067,7 @@ function renderWriteInner() {
         }
       }
     } catch (e) {
-      toast(e.message);
+      toastError(e, "\u63D2\u5165\u56FE\u7247\u5931\u8D25");
     }
   };
   $("#focus").onclick = () => {
@@ -33899,7 +35095,7 @@ function renderWriteInner() {
     renderAssistantRail();
   };
   bindArticleHeader();
-  bindFinalize();
+  bindPublishButton();
   $$("[data-task]").forEach((b) => {
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => {
@@ -34170,7 +35366,7 @@ function bindInlineReviewBar() {
   if (finishBtn)
     finishBtn.onclick = () => {
       const undecided = reviewChanges().filter((h2) => h2.status === "pending");
-      if (undecided.length && !confirm(`\u8FD8\u6709 ${undecided.length} \u6761\u672A\u51B3\u5B9A\uFF0C\u5C06\u6309\u62D2\u7EDD\u5904\u7406\u5E76\u5B8C\u6210\u3002\u7EE7\u7EED\uFF1F`))
+      if (undecided.length && !confirm(`\u8FD8\u6709 ${fmtCount(undecided.length)} \u6761\u672A\u51B3\u5B9A\uFF0C\u5C06\u6309\u62D2\u7EDD\u5904\u7406\u5E76\u5B8C\u6210\u3002\u7EE7\u7EED\uFF1F`))
         return;
       undecided.forEach((h2) => h2.status = "rejected");
       const next2 = composeHunks(pending.hunks);
@@ -34446,7 +35642,7 @@ function renderPanel() {
   let content = "";
   let docChip = "";
   if (tab === "chat") {
-    docChip = `<div class="conversation-doc-chip" title="${esc2(current?.id || "")}"><span class="conversation-doc-chip-icon">${I.file({ size: 14 })}</span><span class="conversation-doc-chip-text">${esc2(current?.title || "\u672A\u547D\u540D\u6587\u7AE0")}</span></div>`;
+    docChip = `<div class="conversation-doc-chip" title="${esc2(current?.id || "")}"><span class="conversation-doc-chip-icon">${I.file({ size: 14 })}</span><span class="conversation-doc-chip-text">${esc2(draftDisplayTitle(current?.title))}</span></div>`;
     content = conversation(current).messages.map(
       (m) => `<div class="message ${m.role}"><small class="message-role">${m.role === "user" ? "\u4F60" : "aster"}</small><div>${m.parts ? m.parts.map((p) => p.kind === "tag" ? referenceChipHTML(p.reference?.kind || "file", p.label) : esc2(p.text)).join("") : esc2(m.text)}</div></div>`
     ).join("") || "";
@@ -34456,11 +35652,27 @@ function renderPanel() {
       if (card) content += card;
     }
   }
-  panel.innerHTML = `<div class="panel-scroll">${content}</div><div class="composer-dock">${docChip}<div class="composer agent-composer"><div id="composer-input"></div><div class="composer-tools"><button id="chat-upload" class="icon-btn" title="\u6DFB\u52A0" aria-label="\u6DFB\u52A0" aria-haspopup="menu">${I.plus()}</button>${agentModeHTML()}${modelPickerHTML()}<button id="send" class="primary icon-btn" title="${busy ? "\u505C\u6B62\u751F\u6210" : "\u53D1\u9001\uFF08\u2318Enter\uFF09"}" aria-label="${busy ? "\u505C\u6B62\u751F\u6210" : "\u53D1\u9001"}">${busy ? "\u25A0" : I.send()}</button></div></div></div>`;
+  panel.innerHTML = `<div class="panel-scroll">${content}</div><div class="composer-dock">${docChip}<div class="composer agent-composer"><div id="composer-input"></div><div class="composer-tools"><button id="chat-upload" class="icon-btn" title="\u6DFB\u52A0" aria-label="\u6DFB\u52A0" aria-haspopup="menu">${I.plus()}</button>${agentModeHTML()}${modelPickerHtml(state)}<button id="send" class="primary icon-btn" title="${busy ? "\u505C\u6B62\u751F\u6210" : "\u53D1\u9001\uFF08\u2318Enter\uFF09"}" aria-label="${busy ? "\u505C\u6B62\u751F\u6210" : "\u53D1\u9001"}">${busy ? "\u25A0" : I.send()}</button></div></div></div>`;
   bindConversationHead();
   $("#send").onclick = () => busy ? api("cancel") : runTask(agentMode === "edit" ? "rewrite" : "chat");
   bindAgentModeMenu();
-  bindModelPicker();
+  mountModelPicker($("#model-picker"), {
+    state,
+    toast,
+    menus: {
+      dismissActive: dismissActiveComposerMenu,
+      claim: (close2) => activeComposerMenuDismiss = close2,
+      release: (close2) => {
+        if (activeComposerMenuDismiss === close2) activeComposerMenuDismiss = null;
+      }
+    },
+    onPick: async (provider, model) => {
+      state.provider = provider;
+      state.model = model;
+      await persistAgentModels();
+      return railModelLabel(state, provider);
+    }
+  });
   composer = new Composer($("#composer-input"), conversation(current), {
     changed: () => {
       dirty = true;
@@ -34575,7 +35787,7 @@ async function runTask(task) {
       references: []
     };
   } catch (e) {
-    return toast(e.message);
+    return toastError(e, "\u8BFB\u53D6\u8F93\u5165\u5931\u8D25");
   }
   const instruction = draft.instruction;
   const anchors = draft.references.filter((r) => r.kind === "selection");
@@ -34694,7 +35906,7 @@ async function runTask(task) {
     }
     await persist();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u53D1\u9001\u5931\u8D25");
     if (!session.composerDraft) {
       session.composerDraft = submittedDraft;
       session.composerRefs = submittedRefs;
@@ -34737,17 +35949,16 @@ async function pushWechatDraft(doc3) {
     const result = await api("wechat-draft-push", {
       // 已发布预览曾漏传 account，回退当前选中账号
       account: doc3.account || account,
-      title: doc3.title || "\u672A\u547D\u540D\u6587\u7AE0",
+      // 公众号草稿箱里无标题的文章沿用公众号自己的叫法
+      title: isPlaceholderTitle(doc3.title) ? "\u672A\u547D\u540D\u6587\u7AE0" : doc3.title,
       html: await publishHTML(doc3.body, {
         keepImages: true,
         blockImages: true
       })
     });
-    toast(
-      `\u5DF2\u63A8\u9001\u5230\u8349\u7A3F\u7BB1\u300C${result.title}\u300D` + (result.imageCount ? `\uFF08\u4E0A\u4F20 ${result.imageCount} \u5F20\u56FE\uFF09` : "")
-    );
+    toast(pushedDraftMessage(result));
   } catch (e) {
-    toast(e.message || "\u63A8\u9001\u5931\u8D25");
+    toastError(e, "\u63A8\u9001\u5931\u8D25");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -34816,87 +36027,26 @@ async function runNoteImport() {
     dirty = false;
     page = "dashboard";
     render2();
-    toast(`\u5DF2\u66F4\u65B0 ${result.updated?.length ?? pairs.length} \u7BC7\u5F52\u6863\u4E0E YAML`);
+    toast(`\u5DF2\u66F4\u65B0 ${fmtCount(result.updated?.length ?? pairs.length)} \u7BC7\u5DF2\u53D1\u5E03\u6587\u7AE0\u4E0E YAML`);
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u5BFC\u5165\u5931\u8D25");
   }
 }
 function renderDashboard(...a) {
   return time("renderDashboard", renderDashboardInner, ...a);
 }
 function renderDashboardInner() {
-  const rows = state.metrics.filter((r) => sameAccount(r["\u8D26\u53F7"], account));
-  const deltas = state.metricDeltas?.[account] || null;
   const xMode = isXAccount();
-  const sum = (k) => rows.some((r) => r[k] !== null) ? rows.reduce((s, r) => s + (r[k] || 0), 0).toLocaleString() : "\u2014";
-  const deltaMark = (key) => {
-    const text = formatDelta(deltas?.[key]);
-    if (!text) return "";
-    const cls = Number(deltas[key]) > 0 ? "up" : "down";
-    return `<em class="delta ${cls}">${text}</em>`;
-  };
-  const cellDelta = (path, key) => {
-    const text = formatDelta(deltas?.articles?.[path]?.[key]);
-    if (!text) return "";
-    const cls = Number(deltas.articles[path][key]) > 0 ? "up" : "down";
-    return ` <em class="delta ${cls}">${text}</em>`;
-  };
-  const sortKeys = xMode ? [
-    ["\u66DD\u5149", "\u6309\u66DD\u5149"],
-    ["\u70B9\u8D5E", "\u6309\u70B9\u8D5E"],
-    ["\u56DE\u590D", "\u6309\u56DE\u590D"],
-    ["\u8F6C\u53D1", "\u6309\u8F6C\u53D1"],
-    ["\u65E5\u671F", "\u6309\u65E5\u671F"]
-  ] : [
-    ["\u9605\u8BFB", "\u6309\u9605\u8BFB\u91CF"],
-    ["\u6536\u85CF", "\u6309\u6536\u85CF"],
-    ["\u70B9\u8D5E", "\u6309\u70B9\u8D5E"],
-    ["\u6DA8\u7C89", "\u6309\u6DA8\u7C89"],
-    ["\u65E5\u671F", "\u6309\u65E5\u671F"]
-  ];
-  const allowedSort = new Set(sortKeys.map(([k]) => k));
-  if (!allowedSort.has(metricsSort)) metricsSort = xMode ? "\u66DD\u5149" : "\u9605\u8BFB";
-  const sorted = [...rows].sort((a, b) => {
-    if (metricsSort === "\u65E5\u671F")
-      return String(b["\u65E5\u671F"] || "").localeCompare(String(a["\u65E5\u671F"] || ""));
-    return (b[metricsSort] || 0) - (a[metricsSort] || 0);
+  const view = dashboardModel(state, {
+    account,
+    sort: metricsSort,
+    selected: publishedSelection,
+    xMode
   });
-  const validPaths = new Set(sorted.map((r) => r.path));
-  publishedSelection = new Set(
-    [...publishedSelection].filter((p) => validPaths.has(p))
-  );
-  const selectedCount = publishedSelection.size;
-  const allSelected = sorted.length > 0 && selectedCount === sorted.length;
-  const statCards = xMode ? [
-    ["\u7C89\u4E1D\u91CF", "\u7C89\u4E1D\u91CF"],
-    ["\u66DD\u5149", "\u603B\u66DD\u5149"],
-    ["\u4E92\u52A8", "\u603B\u4E92\u52A8"],
-    ["\u70B9\u8D5E", "\u603B\u70B9\u8D5E"],
-    ["\u56DE\u590D", "\u603B\u56DE\u590D"],
-    ["\u8F6C\u53D1", "\u603B\u8F6C\u53D1"],
-    ["\u6587\u7AE0", "\u603B\u5E16\u5B50\u6570\u91CF"]
-  ] : [
-    ["\u7C89\u4E1D\u91CF", "\u7C89\u4E1D\u91CF"],
-    ["\u9605\u8BFB", "\u603B\u9605\u8BFB"],
-    ["\u70B9\u8D5E", "\u603B\u70B9\u8D5E"],
-    ["\u6536\u85CF", "\u603B\u6536\u85CF"],
-    ["\u8BC4\u8BBA", "\u603B\u8BC4\u8BBA"],
-    ["\u6DA8\u7C89", "\u6587\u7AE0\u6DA8\u7C89\u5408\u8BA1"],
-    ["\u6587\u7AE0", "\u603B\u6587\u7AE0\u6570\u91CF"]
-  ];
-  const tableHead = xMode ? "<th>\u5E16\u6587</th><th>\u5206\u7EC4</th><th>\u65E5\u671F</th><th>\u66DD\u5149</th><th>\u70B9\u8D5E</th><th>\u56DE\u590D</th><th>\u8F6C\u53D1</th>" : "<th>\u6587\u7AE0</th><th>\u5206\u7EC4</th><th>\u65E5\u671F</th><th>\u9605\u8BFB</th><th>\u70B9\u8D5E</th><th>\u6536\u85CF</th><th>\u6DA8\u7C89</th>";
-  const tableRow = (r) => {
-    const on = publishedSelection.has(r.path);
-    const g = typeof r["\u5206\u7EC4"] === "string" && r["\u5206\u7EC4"].trim() ? r["\u5206\u7EC4"].trim() : "";
-    const cells = xMode ? `<td>${r["\u66DD\u5149"] ?? "\u2014"}${cellDelta(r.path, "\u66DD\u5149")}</td><td>${r["\u70B9\u8D5E"] ?? "\u2014"}${cellDelta(r.path, "\u70B9\u8D5E")}</td><td>${r["\u56DE\u590D"] ?? "\u2014"}${cellDelta(r.path, "\u56DE\u590D")}</td><td>${r["\u8F6C\u53D1"] ?? "\u2014"}${cellDelta(r.path, "\u8F6C\u53D1")}</td>` : `<td>${r["\u9605\u8BFB"] ?? "\u2014"}${cellDelta(r.path, "\u9605\u8BFB")}</td><td>${r["\u70B9\u8D5E"] ?? "\u2014"}${cellDelta(r.path, "\u70B9\u8D5E")}</td><td>${r["\u6536\u85CF"] ?? "\u2014"}${cellDelta(r.path, "\u6536\u85CF")}</td><td>${r["\u6DA8\u7C89"] ?? "\u2014"}${cellDelta(r.path, "\u6DA8\u7C89")}</td>`;
-    return `<tr class="${on ? "is-selected" : ""}"><td class="published-check"><input type="checkbox" data-select-published="${esc2(r.path)}" aria-label="\u9009\u62E9 ${esc2(r["\u6807\u9898"])}" ${on ? "checked" : ""}></td><td><button type="button" class="title-preview" data-published="${esc2(r.path)}">${esc2(r["\u6807\u9898"])}</button></td><td class="published-group">${g ? groupChipHtml(g) : "\u2014"}</td><td>${esc2(r["\u65E5\u671F"])}</td>${cells}</tr>`;
-  };
-  const emptyHint = xMode ? '<div class="empty-data">\u8FD8\u6CA1\u6709\u6570\u636E\u3002<p>\u5E16\u5B50\u5F52\u6863\u540E\uFF0C\u5BFC\u5165 X Analytics CSV \u6216\u5728 YAML \u4E2D\u586B\u5199\u66DD\u5149/\u4E92\u52A8\u7B49\u5B57\u6BB5\u5373\u53EF\u67E5\u770B\u3002</p></div>' : '<div class="empty-data">\u8FD8\u6CA1\u6709\u6570\u636E\u3002<p>\u6587\u7AE0\u5F52\u6863\u540E\uFF0C\u5728 YAML \u4E2D\u586B\u5199\u5E73\u53F0\u6570\u636E\u5373\u53EF\u67E5\u770B\u3002</p></div>';
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BA9\u6BCF\u4E00\u6B21\u8868\u8FBE\uFF0C\u90FD\u6709\u56DE\u54CD\u3002</h1></div><div class="header-actions"><button type="button" id="refresh-dashboard" class="ghost icon-btn" title="\u4ECE\u78C1\u76D8\u540C\u6B65\u672C\u5730\u6570\u636E" aria-label="\u5237\u65B0">${I.refresh({ size: 18 })}</button><button id="import-notes" class="primary">\u66F4\u65B0\u6570\u636E</button></div></header><section class="dashboard"><div class="stats">${statCards.map(
-    ([k, l]) => `<div><small>${l}</small><strong title="${k === "\u6DA8\u7C89" ? "\u6C47\u603B\u6587\u7AE0 YAML \u7684\u6DA8\u7C89\u5B57\u6BB5\uFF0C\u4E0D\u662F\u8D26\u53F7\u51C0\u589E\u7C89\u4E1D\uFF0C\u4E5F\u4E0D\u662F\u5DE5\u4F5C\u53F0\u4F30\u7B97" : k === "\u7C89\u4E1D\u91CF" ? "\u5BFC\u5165\u6570\u636E\u65F6\u586B\u5199\u7684\u5F53\u524D\u7C89\u4E1D\u91CF" : ""}">${k === "\u6587\u7AE0" ? rows.length.toLocaleString() : k === "\u7C89\u4E1D\u91CF" ? state.followers?.[account] != null ? Number(state.followers[account]).toLocaleString() : "\u2014" : sum(k)}${deltaMark(k)}</strong></div>`
-  ).join(
-    ""
-  )}</div><div id="publishing-calendar" class="dashboard-card"></div><div class="dashboard-card"><div class="row performance-head"><h3>\u5DF2\u53D1\u5E03</h3><div id="published-bulk" class="published-bulk" ${selectedCount ? "" : "hidden"}><span class="published-bulk-count">\u5DF2\u9009 ${selectedCount}</span><button type="button" id="bulk-group">${I.tags()} \u8BBE\u7F6E\u5206\u7EC4</button><button type="button" id="bulk-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="bulk-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button type="button" class="ghost" id="bulk-clear">\u53D6\u6D88\u9009\u62E9</button></div><select id="metrics-sort" aria-label="\u6587\u7AE0\u6392\u5E8F\u65B9\u5F0F">${sortKeys.map(([k, l]) => `<option value="${k}" ${metricsSort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>${rows.length ? `<table class="published-table"><thead><tr><th class="published-check"><input type="checkbox" id="published-select-all" aria-label="\u5168\u9009" ${allSelected ? "checked" : ""} ${selectedCount && !allSelected ? 'data-indeterminate="1"' : ""}></th>${tableHead}</tr></thead><tbody>${sorted.map(tableRow).join("")}</tbody></table>` : emptyHint}</div></section>`;
+  metricsSort = view.sort;
+  publishedSelection = view.selected;
+  const { rows, sorted } = view;
+  $("#main").innerHTML = view.html;
   renderCalendar(rows);
   $("#metrics-sort").onchange = (e) => {
     metricsSort = e.target.value;
@@ -34977,11 +36127,11 @@ async function setPublishedGroups(paths) {
       m.remove();
       toast(group ? `\u5DF2\u8BBE\u4E3A\u5206\u7EC4\u300C${group}\u300D` : "\u5DF2\u6E05\u9664\u5206\u7EC4");
     } catch (e) {
-      toast(e.message || "\u8BBE\u7F6E\u5931\u8D25");
+      toastError(e, "\u8BBE\u7F6E\u5931\u8D25");
     }
   };
 }
-async function openPublishedPreview(rel) {
+async function openPublishedPreview(rel, from2 = "dashboard") {
   const row = (state.archives || []).find((a) => a.path === rel);
   const title = row?.title || rel.split("/").pop().replace(/\.md$/, "") || "\u6587\u7AE0";
   try {
@@ -34993,11 +36143,12 @@ async function openPublishedPreview(rel) {
       // 推送草稿依赖账号级 wechatAccounts；路径首段即账号文件夹
       account: account || rel.split("/")[0] || ""
     };
+    publishedBack = from2;
     page = "published-preview";
     previewPane = "wechat";
     render2();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u6253\u5F00\u5931\u8D25");
   }
 }
 async function backupPublishedArticle(paths, opts = {}) {
@@ -35009,89 +36160,14 @@ async function backupPublishedArticle(paths, opts = {}) {
     label: opts.label
   });
   if (!plan) return;
-  const {
-    list: list2,
-    accountId,
-    singleGroup,
-    mixedGroups,
-    defaultPath,
-    perPathDefaults,
-    allHaveDefault,
-    label,
-    rememberTarget,
-    defaultHint
-  } = plan;
-  const runBackup = async (destDir, remember2) => {
-    let ok = 0;
-    for (const rel of list2) {
-      await api("published-backup", { rel, destDir });
-      ok += 1;
-    }
-    if (remember2 && singleGroup && destDir !== defaultPath) {
-      await applyAccountState(
-        await api("group-set-backup-path", {
-          name: singleGroup,
-          path: destDir
-        })
-      );
-    } else if (remember2 && !singleGroup && !mixedGroups && destDir !== defaultPath) {
-      await applyAccountState(
-        await api("account-set-backup-path", {
-          id: accountId,
-          path: destDir
-        })
-      );
-    }
-    toast(`\u5DF2\u540C\u6B65 ${ok} \u7BC7\u5230 ${destDir}`);
-  };
-  const runBackupByGroup = async () => {
-    let ok = 0;
-    for (const item of perPathDefaults) {
-      if (!item.dest) throw Error("\u90E8\u5206\u6587\u7AE0\u7F3A\u5C11\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84");
-      await api("published-backup", { rel: item.rel, destDir: item.dest });
-      ok += 1;
-    }
-    toast(`\u5DF2\u6309\u5206\u7EC4\u540C\u6B65 ${ok} \u7BC7`);
-  };
-  $("#backup-sync-modal")?.remove();
-  const m = document.createElement("div");
-  m.id = "backup-sync-modal";
-  m.className = "modal";
-  const canRemember = !mixedGroups;
-  const showDefaultBtn = mixedGroups ? allHaveDefault : !!defaultPath;
-  m.innerHTML = `<div class="dialog"><h2>\u672C\u5730\u540C\u6B65</h2><p>\u5C06${label}\u5907\u4EFD\u4E3A Markdown \u5230\u672C\u673A\u6587\u4EF6\u5939\u3002</p><p class="muted">\u9ED8\u8BA4\u8DEF\u5F84\uFF1A${esc2(defaultHint)}</p>${canRemember ? `<label class="backup-remember"><input type="checkbox" id="backup-remember" ${defaultPath ? "" : "checked"}> \u5C06\u672C\u6B21\u9009\u62E9\u7684\u8DEF\u5F84\u8BBE\u4E3A${esc2(rememberTarget)}\u9ED8\u8BA4</label>` : ""}<div class="row"><button type="button" id="backup-cancel">\u53D6\u6D88</button>${showDefaultBtn ? `<button type="button" id="backup-pick">${I.folder()} \u9009\u62E9\u5176\u4ED6\u8DEF\u5F84</button><button type="button" class="primary" id="backup-default">${mixedGroups ? "\u6309\u5206\u7EC4\u540C\u6B65\u5230\u9ED8\u8BA4" : "\u540C\u6B65\u5230\u9ED8\u8BA4"}</button>` : `<button type="button" class="primary" id="backup-pick">${I.folder()} \u9009\u62E9\u5E76\u540C\u6B65</button>`}</div></div>`;
-  document.body.append(m);
-  const remember = () => !!$("#backup-remember")?.checked;
-  $("#backup-cancel").onclick = () => m.remove();
-  const pickAndSync = async () => {
-    try {
-      const folder = await api("pick-backup-folder", {
-        defaultPath: defaultPath || perPathDefaults.find((x) => x.dest)?.dest || ""
-      });
-      if (!folder) return;
-      await runBackup(folder, remember());
-      m.remove();
-    } catch (e) {
-      toast(e.message || "\u540C\u6B65\u5931\u8D25");
-    }
-  };
-  $("#backup-pick")?.addEventListener("click", pickAndSync);
-  $("#backup-default")?.addEventListener("click", async () => {
-    try {
-      if (mixedGroups) await runBackupByGroup();
-      else await runBackup(defaultPath, false);
-      m.remove();
-    } catch (e) {
-      toast(e.message || "\u540C\u6B65\u5931\u8D25");
-    }
-  });
+  openBackupSync(plan, { api, toast, applyAccountState, folderIcon: I.folder() });
 }
 async function movePublishedToDraft(paths) {
   if (busy) return toast("\u8BF7\u7B49\u5F85 AI \u5B8C\u6210\u540E\u518D\u64CD\u4F5C");
   const list2 = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
   if (!list2.length) return;
   const titleOf = (rel) => publishedPreview?.path === rel ? publishedPreview.title : (state.archives || []).find((a) => a.path === rel)?.title || rel.split("/").pop().replace(/\.md$/, "") || "\u6587\u7AE0";
-  const msg = list2.length === 1 ? `\u5C06\u300C${titleOf(list2[0])}\u300D\u79FB\u56DE\u8349\u7A3F\u7BB1\uFF1F\u53EF\u7EE7\u7EED\u7F16\u8F91\u540E\u518D\u53D1\u5E03\u3002` : `\u5C06\u9009\u4E2D\u7684 ${list2.length} \u7BC7\u6587\u7AE0\u79FB\u56DE\u8349\u7A3F\u7BB1\uFF1F\u53EF\u7EE7\u7EED\u7F16\u8F91\u540E\u518D\u53D1\u5E03\u3002`;
+  const msg = list2.length === 1 ? `\u5C06\u300C${titleOf(list2[0])}\u300D\u79FB\u56DE\u8349\u7A3F\u7BB1\uFF1F\u53EF\u7EE7\u7EED\u7F16\u8F91\u540E\u518D\u53D1\u5E03\u3002` : `\u5C06\u9009\u4E2D\u7684 ${fmtCount(list2.length)} \u7BC7\u6587\u7AE0\u79FB\u56DE\u8349\u7A3F\u7BB1\uFF1F\u53EF\u7EE7\u7EED\u7F16\u8F91\u540E\u518D\u53D1\u5E03\u3002`;
   if (!confirm(msg)) return;
   sync();
   try {
@@ -35114,9 +36190,9 @@ async function movePublishedToDraft(paths) {
       current = state.documents.find((d) => sameAccount(d.account, account)) || current;
     }
     render2();
-    toast(list2.length === 1 ? "\u5DF2\u79FB\u56DE\u8349\u7A3F" : `\u5DF2\u79FB\u56DE ${list2.length} \u7BC7\u8349\u7A3F`);
+    toast(list2.length === 1 ? "\u5DF2\u79FB\u56DE\u8349\u7A3F" : `\u5DF2\u79FB\u56DE ${fmtCount(list2.length)} \u7BC7\u8349\u7A3F`);
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u79FB\u56DE\u8349\u7A3F\u5931\u8D25");
   }
 }
 async function refreshDashboardData() {
@@ -35140,7 +36216,7 @@ async function refreshDashboardData() {
         await apply2(await api("recover-refresh", state));
         m.remove();
       } catch (e) {
-        toast(e.message);
+        toastError(e, "\u5237\u65B0\u5931\u8D25");
       }
     };
     return;
@@ -35148,15 +36224,15 @@ async function refreshDashboardData() {
   try {
     await apply2(await api("refresh"));
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u5237\u65B0\u5931\u8D25");
   }
 }
 async function renderTopics() {
   if (!account) {
-    $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7075\u611F\u5E93</h1></div></header><section class="dashboard"><div class="empty-state"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8BF7\u5148\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></div></section>`;
+    $("#main").innerHTML = topicsShellHtml(false);
     return;
   }
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7075\u611F\u5E93</h1></div></header><section class="dashboard topic-dashboard"><div class="topic-composer"><textarea id="topic-input" rows="5" placeholder="\u8BB0\u4E0B\u7075\u611F\u2026 \u652F\u6301 Markdown"></textarea><div class="topic-composer-bar"><span class="muted">Markdown \xB7 \u2318/Ctrl + Enter \u4FDD\u5B58</span><button type="button" id="topic-save" class="primary">\u8BB0\u4E0B</button></div></div><div class="topic-grid" id="topic-grid"><p class="muted">\u52A0\u8F7D\u4E2D\u2026</p></div></section>`;
+  $("#main").innerHTML = topicsShellHtml(true);
   const writeFromTopic = async (rel) => {
     const topic = await api("topics-read", { path: rel });
     const max = isXAccount() ? X_TITLE_MAX : 80;
@@ -35191,12 +36267,7 @@ async function renderTopics() {
     if (page !== "topics") return;
     const grid = $("#topic-grid");
     if (!grid) return;
-    grid.innerHTML = list2.map((t) => {
-      const when = t.updated ? new Date(t.updated).toLocaleString("zh-CN") : "";
-      const md = typeof t.body === "string" ? t.body : "";
-      const plain = md.replace(/\r\n/g, "\n").replace(/^#{1,6}\s+/gm, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^>\s?/gm, "").replace(/^[-*+]\s+/gm, "\u2022 ").trim();
-      return `<div class="result-card topic-card" data-topic="${esc2(t.path)}"><div class="topic-card-head"><time datetime="${esc2(t.updated || "")}">${esc2(when)}</time><div class="topic-card-actions"><button type="button" class="ghost icon-btn" data-write-topic="${esc2(t.path)}" title="\u5199\u6210\u6587\u7AE0" aria-label="\u5199\u6210\u6587\u7AE0">${I.pen({ size: 15 })}</button><button type="button" class="ghost icon-btn danger" data-delete-topic="${esc2(t.path)}" title="\u5220\u9664\u7075\u611F" aria-label="\u5220\u9664\u7075\u611F">${I.trash({ size: 15 })}</button></div></div><div class="topic-card-body" data-open-topic="${esc2(t.path)}" role="button" tabindex="0">${plain ? esc2(plain) : '<span class="muted">\uFF08\u7A7A\uFF09</span>'}</div></div>`;
-    }).join("") || '<div class="empty-state topic-empty"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8FD8\u6CA1\u6709\u7075\u611F\uFF0C\u5728\u4E0A\u65B9\u5199\u4E00\u6761\u5427</p></div>';
+    grid.innerHTML = topicCardsHtml(list2);
     const deleteTopic = async (rel) => {
       if (!await askConfirm("\u5220\u9664\u7075\u611F", "\u786E\u5B9A\u5220\u9664\u8FD9\u6761\u7075\u611F\uFF1F")) return;
       try {
@@ -35204,7 +36275,7 @@ async function renderTopics() {
         $("#topic-drawer")?.remove();
         toast("\u5DF2\u5220\u9664");
       } catch (err) {
-        toast(err.message);
+        toastError(err, "\u5220\u9664\u5931\u8D25");
       }
     };
     $$("[data-write-topic]").forEach((b) => {
@@ -35213,7 +36284,7 @@ async function renderTopics() {
         try {
           await writeFromTopic(b.dataset.writeTopic);
         } catch (err) {
-          toast(err.message);
+          toastError(err, "\u6253\u5F00\u5931\u8D25");
         }
       };
     });
@@ -35263,7 +36334,7 @@ async function renderTopics() {
       toast("\u5DF2\u8BB0\u4E0B");
       input?.focus();
     } catch (err) {
-      toast(err.message);
+      toastError(err, "\u4FDD\u5B58\u5931\u8D25");
     }
   };
   $("#topic-save").onclick = () => saveTopic();
@@ -35290,9 +36361,8 @@ async function renderTopics() {
     draw(hydrated);
   } catch (err) {
     const grid = $("#topic-grid");
-    if (grid)
-      grid.innerHTML = `<p class="muted">${esc2(err.message || "\u52A0\u8F7D\u5931\u8D25")}</p>`;
-    toast(err.message);
+    if (grid) grid.innerHTML = '<p class="muted">\u52A0\u8F7D\u5931\u8D25</p>';
+    toastError(err, "\u52A0\u8F7D\u5931\u8D25");
   }
 }
 async function openTopicDrawer(rel, opts = {}) {
@@ -35300,7 +36370,7 @@ async function openTopicDrawer(rel, opts = {}) {
   try {
     topic = await api("topics-read", { path: rel });
   } catch (err) {
-    toast(err.message);
+    toastError(err, "\u6253\u5F00\u5931\u8D25");
     return;
   }
   $("#topic-drawer")?.remove();
@@ -35350,7 +36420,7 @@ async function openTopicDrawer(rel, opts = {}) {
       opts.onSaved?.(list2);
       toast("\u5DF2\u4FDD\u5B58");
     } catch (err) {
-      toast(err.message);
+      toastError(err, "\u4FDD\u5B58\u5931\u8D25");
     }
   };
   $("#topic-drawer-write").onclick = async () => {
@@ -35360,7 +36430,7 @@ async function openTopicDrawer(rel, opts = {}) {
         topic.body = editor2.value;
       }
       n.remove();
-      const firstLine = String(topic.body || "").split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean) || "\u672A\u547D\u540D\u6587\u7AE0";
+      const firstLine = String(topic.body || "").split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean) || PLACEHOLDER_TITLE;
       const d = {
         id: crypto.randomUUID(),
         title: firstLine.slice(0, 80),
@@ -35387,7 +36457,7 @@ async function openTopicDrawer(rel, opts = {}) {
       persist();
       render2();
     } catch (err) {
-      toast(err.message);
+      toastError(err, "\u6253\u5F00\u5931\u8D25");
     }
   };
 }
@@ -35402,199 +36472,6 @@ async function setAgentEnabled(id, on) {
     }
   }
   await persist();
-}
-function modelPickerHTML() {
-  const provider = railProviderId(state);
-  const p = providerMeta(state, provider);
-  const label = railModelLabel(state, provider);
-  const agents = selectableAgentProviders(state);
-  const agentRows = agents.length ? agents.map((agent2) => {
-    const models = agent2.id === "zcode" ? [] : getAgentModelList(state, agent2.id);
-    const usingAgent = state.provider === agent2.id;
-    const modelBtns = [
-      `<button type="button" role="menuitemradio" class="model-picker-option" data-provider="${agent2.id}" data-model="" aria-checked="${usingAgent && !state.model}">${usingAgent && !state.model ? "\u2713 " : ""}\u9ED8\u8BA4</button>`,
-      ...models.map(
-        (m) => `<button type="button" role="menuitemradio" class="model-picker-option" data-provider="${agent2.id}" data-model="${esc2(m)}" aria-checked="${usingAgent && state.model === m}">${usingAgent && state.model === m ? "\u2713 " : ""}${esc2(m)}</button>`
-      )
-    ].join("");
-    return `<div class="model-picker-agent" data-agent="${agent2.id}">
-            <button type="button" class="model-picker-agent-btn" role="menuitem" aria-haspopup="menu" aria-expanded="false">
-              <span class="model-picker-logo">${agentLogoSvg(agent2.id, 16)}</span>
-              <span class="model-picker-agent-name">${esc2(agent2.label)}</span>
-              ${usingAgent ? `<span class="model-picker-current">\u4F7F\u7528\u4E2D</span>` : ""}
-              ${I.chevronRight({ size: 12 })}
-            </button>
-            <div class="model-picker-submenu" hidden role="menu">${modelBtns}</div>
-          </div>`;
-  }).join("") : `<p class="model-picker-empty">\u6682\u65E0\u53EF\u7528\u7684 Agent</p>`;
-  return `<div class="model-picker" id="model-picker">
-    <button type="button" id="model-picker-trigger" class="model-picker-trigger" title="${esc2(p?.label || "")} \xB7 ${esc2(label)}" aria-label="\u9009\u62E9\u6A21\u578B\uFF1A${esc2(label)}" aria-haspopup="menu" aria-expanded="false">
-      <span class="model-picker-logo">${agentLogoSvg(provider, 16)}</span>
-      <span class="model-picker-label">${esc2(label)}</span>
-      ${I.chevronDown({ size: 12 })}
-    </button>
-    <div id="model-picker-menu" class="model-picker-menu" hidden role="menu">${agentRows}</div>
-  </div>`;
-}
-function bindModelPicker() {
-  const root2 = $("#model-picker");
-  const trigger = $("#model-picker-trigger");
-  const menu = $("#model-picker-menu");
-  if (!root2 || !trigger || !menu) return;
-  let onDocPointer = null;
-  const clearFixed = (el) => {
-    el.style.position = "";
-    el.style.left = "";
-    el.style.right = "";
-    el.style.top = "";
-    el.style.bottom = "";
-    el.style.zIndex = "";
-    el.classList.remove("is-fixed");
-  };
-  const closeAll = () => {
-    menu.setAttribute("hidden", "");
-    trigger.setAttribute("aria-expanded", "false");
-    clearFixed(menu);
-    root2.querySelectorAll(".model-picker-submenu").forEach((el) => {
-      el.setAttribute("hidden", "");
-      clearFixed(el);
-    });
-    root2.querySelectorAll(".model-picker-agent-btn").forEach((btn) => {
-      btn.setAttribute("aria-expanded", "false");
-    });
-    if (onDocPointer) {
-      document.removeEventListener("pointerdown", onDocPointer, true);
-      onDocPointer = null;
-    }
-    if (activeComposerMenuDismiss === closeAll) activeComposerMenuDismiss = null;
-  };
-  const placeMenu = () => {
-    const rect = trigger.getBoundingClientRect();
-    menu.classList.add("is-fixed");
-    menu.style.position = "fixed";
-    menu.style.zIndex = "200";
-    menu.style.left = "auto";
-    menu.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
-    menu.style.top = "auto";
-    menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 8)}px`;
-  };
-  const placeSubmenu = (agentEl) => {
-    const sub = agentEl.querySelector(".model-picker-submenu");
-    const btn = agentEl.querySelector(".model-picker-agent-btn");
-    if (!sub || !btn) return;
-    sub.classList.add("is-fixed");
-    sub.style.position = "fixed";
-    sub.style.zIndex = "201";
-    const btnRect = btn.getBoundingClientRect();
-    const subW = sub.offsetWidth || 160;
-    const subH = sub.offsetHeight || 40;
-    let left = btnRect.left - subW - 4;
-    if (left < 8) left = Math.min(btnRect.right + 4, window.innerWidth - subW - 8);
-    let top = btnRect.bottom - subH;
-    if (top < 8) top = 8;
-    if (top + subH > window.innerHeight - 8)
-      top = Math.max(8, window.innerHeight - subH - 8);
-    sub.style.left = `${left}px`;
-    sub.style.top = `${top}px`;
-    sub.style.right = "auto";
-    sub.style.bottom = "auto";
-  };
-  const openSubmenu = (agentEl) => {
-    root2.querySelectorAll(".model-picker-agent").forEach((el) => {
-      const sub = el.querySelector(".model-picker-submenu");
-      const btn = el.querySelector(".model-picker-agent-btn");
-      const open = !!agentEl && el === agentEl;
-      if (sub) {
-        if (open) {
-          sub.removeAttribute("hidden");
-          placeSubmenu(el);
-        } else {
-          sub.setAttribute("hidden", "");
-          clearFixed(sub);
-        }
-      }
-      if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
-    });
-  };
-  trigger.onclick = (e) => {
-    e.stopPropagation();
-    const willOpen = menu.hasAttribute("hidden");
-    dismissActiveComposerMenu();
-    if (!willOpen) return;
-    menu.removeAttribute("hidden");
-    trigger.setAttribute("aria-expanded", "true");
-    activeComposerMenuDismiss = closeAll;
-    placeMenu();
-    const active = root2.querySelector(
-      `.model-picker-agent[data-agent="${CSS.escape(railProviderId(state))}"]`
-    );
-    if (active) openSubmenu(active);
-    onDocPointer = (ev) => {
-      const t = (
-        /** @type {Node} */
-        ev.target
-      );
-      if (root2.contains(t) || menu.contains(t)) return;
-      if ([...root2.querySelectorAll(".model-picker-submenu")].some(
-        (s) => s.contains(t)
-      ))
-        return;
-      closeAll();
-    };
-    document.addEventListener("pointerdown", onDocPointer, true);
-  };
-  root2.querySelectorAll(".model-picker-agent").forEach((agentEl) => {
-    const btn = agentEl.querySelector(".model-picker-agent-btn");
-    if (!btn) return;
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const sub = agentEl.querySelector(".model-picker-submenu");
-      const opening = sub?.hasAttribute("hidden");
-      openSubmenu(opening ? agentEl : null);
-    };
-    agentEl.onmouseenter = () => openSubmenu(agentEl);
-  });
-  root2.querySelectorAll(".model-picker-option[data-provider]").forEach((opt) => {
-    opt.onclick = async (e) => {
-      e.stopPropagation();
-      const provider = opt.getAttribute("data-provider") || "";
-      const model = opt.getAttribute("data-model") || "";
-      if (!provider || !agentInstalled(state, provider) || !agentEnabled(state, provider)) {
-        toast("\u8BE5 Agent \u4E0D\u53EF\u7528");
-        return;
-      }
-      state.provider = provider;
-      state.model = model;
-      closeAll();
-      await persistAgentModels();
-      const label = railModelLabel(state, provider);
-      const logo = trigger.querySelector(".model-picker-logo");
-      const text = trigger.querySelector(".model-picker-label");
-      if (logo) logo.innerHTML = agentLogoSvg(provider, 16);
-      if (text) text.textContent = label;
-      const agentLabel = providerMeta(state, provider)?.label || "";
-      trigger.title = `${agentLabel} \xB7 ${label}`;
-      trigger.setAttribute("aria-label", `\u9009\u62E9\u6A21\u578B\uFF1A${label}`);
-      root2.querySelectorAll(".model-picker-option[data-provider]").forEach((btn) => {
-        const on = btn.getAttribute("data-provider") === provider && (btn.getAttribute("data-model") || "") === model;
-        btn.setAttribute("aria-checked", on ? "true" : "false");
-        const raw = btn.getAttribute("data-model") || "" || "\u9ED8\u8BA4";
-        const name = btn.getAttribute("data-model") ? raw : "\u9ED8\u8BA4";
-        btn.textContent = on ? `\u2713 ${name}` : name;
-      });
-      root2.querySelectorAll(".model-picker-agent").forEach((el) => {
-        const mark = el.querySelector(".model-picker-current");
-        const isOn = el.getAttribute("data-agent") === provider;
-        if (isOn && !mark) {
-          const name = el.querySelector(".model-picker-agent-name");
-          name?.insertAdjacentHTML(
-            "afterend",
-            `<span class="model-picker-current">\u4F7F\u7528\u4E2D</span>`
-          );
-        } else if (!isOn && mark) mark.remove();
-      });
-    };
-  });
 }
 function openAgentDetail(id, tab2 = "connection") {
   agentDetailId = id;
@@ -35790,7 +36667,7 @@ function bindAgentModelControls(p) {
         }
       } catch (e) {
         setModelRowStatus(p.id, model, e.message || "\u5931\u8D25", "err");
-        toast(e.message || "\u8FDE\u63A5\u5931\u8D25");
+        toastError(e, "\u8FDE\u63A5\u5931\u8D25");
       } finally {
         btn.disabled = false;
       }
@@ -35811,7 +36688,7 @@ async function runAgentDefaultTest(id) {
       );
     } else toast(result.error || "\u8FDE\u63A5\u5931\u8D25");
   } catch (e) {
-    toast(e.message || "\u8FDE\u63A5\u5931\u8D25");
+    toastError(e, "\u8FDE\u63A5\u5931\u8D25");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -35862,7 +36739,7 @@ function bindAgentListControls() {
         if (!refreshAgentCardList()) render2();
       } catch (e) {
         input.checked = !input.checked;
-        toast(e.message || "\u4FDD\u5B58\u5931\u8D25");
+        toastError(e, "\u4FDD\u5B58\u5931\u8D25");
         input.disabled = false;
       }
     };
@@ -35996,64 +36873,7 @@ async function renderAgentDetail() {
 function renderSettings() {
   if (settingsTab !== "config" && settingsTab !== "agents" && settingsTab !== "accounts" && settingsTab !== "groups" && settingsTab !== "skills")
     settingsTab = "config";
-  const tabs = [
-    { id: "config", title: "\u914D\u7F6E" },
-    { id: "agents", title: "\u6A21\u578B" },
-    { id: "accounts", title: "\u8D26\u53F7" },
-    { id: "groups", title: "\u5206\u7EC4" },
-    { id: "skills", title: "\u6280\u80FD" }
-  ];
-  const update = state._update;
-  const updateNotes = String(update?.notes || "").trim();
-  const updateNotesHtml = updateNotes ? `<div class="settings-update-notes"><div class="settings-status-row"><div><span class="settings-field-label">${update.available ? `\u65B0\u7248\u672C ${esc2(update.latest)} \u66F4\u65B0\u5185\u5BB9` : `\u6700\u65B0\u7248\u672C ${esc2(update.latest || state._appVersion || "")} \u66F4\u65B0\u5185\u5BB9`}</span></div></div><div class="settings-update-body is-md">${safeHTML(updateNotes)}</div></div>` : "";
-  const configBody = [
-    settingsSection({
-      control: settingsPanel(
-        `<h3 class="settings-section-title">\u5173\u4E8E</h3><div class="settings-app-identity"><img src="assets/logo.png" alt="" class="settings-app-logo" width="48" height="48"><div class="settings-app-meta"><strong class="settings-app-name">Aster*</strong><div class="settings-status-row"><div><span class="settings-field-label">\u5F53\u524D\u7248\u672C</span><strong class="settings-version">${esc2(state._appVersion || "\u2026")}</strong></div>${update?.available ? `<div><span class="settings-field-label">\u6700\u65B0\u7248\u672C</span><strong class="settings-version settings-version-latest">${esc2(update.latest)}</strong></div>` : ""}</div></div></div>` + updateNotesHtml + `<div class="settings-panel-footer"><button type="button" id="open-releases">${I.external()} \u53D1\u5E03\u9875</button><button type="button" id="check-update">${I.refresh()} \u68C0\u6D4B\u66F4\u65B0</button>${update?.available ? `<button type="button" class="primary" id="install-update">\u4E0B\u8F7D\u5E76\u5B89\u88C5</button>` : ""}</div>`
-      )
-    }),
-    settingsSection({
-      control: settingsPanel(
-        `<h3 class="settings-section-title">\u4ED3\u5E93\u8DEF\u5F84</h3>${state.warnings?.length ? `<p class="notice">${state.warnings.map(esc2).join("<br>")}</p>` : ""}<span class="settings-path-row"><input id="vault-path" value="${esc2(state.vaultPath || state.source || "")}" placeholder="\u9009\u62E9 Content_OS \u76EE\u5F55" readonly><button type="button" id="pick-vault" ${state.vaultLocked ? "disabled" : ""}>${I.folder()} \u9009\u62E9</button><button type="button" class="ghost" id="refresh-vault">${I.refresh()} \u5237\u65B0</button></span>` + (state.vaultLocked ? `<p class="settings-hint">\u5F53\u524D\u4ED3\u5E93\u7531\u73AF\u5883\u53D8\u91CF\u6307\u5B9A\uFF0C\u65E0\u6CD5\u5728\u754C\u9762\u4E2D\u66F4\u6539\u3002</p>` : "")
-      )
-    })
-  ].join("");
-  const agentsBody = [
-    settingsSection({
-      className: "settings-section-agents",
-      control: `<section id="agent-usage" class="agent-usage"></section>`
-    }),
-    settingsSection({
-      title: "\u6A21\u578B\u8FDE\u63A5",
-      className: "settings-section-agents",
-      action: `<button type="button" class="primary" id="add-agent-provider">${I.plus()} \u6DFB\u52A0</button>`,
-      control: `<div class="agent-card-list">${connectedAgentProviders(state).map((p) => agentListItemHtml(state, p)).join("")}</div>`
-    })
-  ].join("");
-  const accounts = accountList();
-  const accountsBody = settingsSection({
-    control: `<div class="settings-panel-toolbar"><button type="button" id="register-account">${I.folder()} \u9009\u62E9\u6587\u4EF6\u5939</button><button type="button" class="primary" id="create-account">${I.plus()} \u65B0\u5EFA\u8D26\u53F7</button></div>` + (accounts.length ? `<div class="account-list">${accounts.map(
-      (a) => `<button type="button" class="account-list-item" data-open-account="${esc2(a.id)}"><span class="account-avatar-btn account-avatar-md" aria-hidden="true">${accountAvatarHtml(a)}</span><span class="account-list-main"><strong>${esc2(a.label)} <em class="account-mode-tag">${esc2(accountModeLabel(a.mode))}</em></strong><span class="muted">${a.drafts ?? 0} \u8349\u7A3F \xB7 ${a.archives ?? 0} \u5F52\u6863 \xB7 ${formatBytes(a.bytes)}</span></span><span class="account-list-chevron" aria-hidden="true">\u203A</span></button>`
-    ).join("")}</div>` : settingsPanel(
-      `<p class="settings-empty">\u5C1A\u672A\u6DFB\u52A0\u8D26\u53F7\u3002\u53EF\u9009\u62E9\u4ED3\u5E93\u5185\u5DF2\u6709\u6587\u4EF6\u5939\uFF0C\u6216\u65B0\u5EFA\u8D26\u53F7\u3002</p>`
-    ))
-  });
-  const groups = groupNames(state);
-  const groupsBody = settingsSection({
-    control: `<div class="settings-panel-toolbar"><button type="button" id="sync-grouped-articles">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" class="primary" id="create-group">${I.plus()} \u65B0\u5EFA\u5206\u7EC4</button></div>` + (groups.length ? settingsPanel(
-      `<table class="groups-table"><thead><tr><th>\u5206\u7EC4</th><th>\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84</th><th class="groups-actions-col">\u64CD\u4F5C</th></tr></thead><tbody>${groups.map((name) => {
-        const backup = state.groups?.[name]?.backupPath || "";
-        return `<tr><td>${groupChipHtml(name)}</td><td><span class="settings-path-row groups-path-row"><input type="text" value="${esc2(backup)}" placeholder="\u672A\u8BBE\u7F6E\uFF0C\u540C\u6B65\u65F6\u53EF\u9009\u62E9\u5E76\u8BB0\u4F4F" readonly><button type="button" data-pick-group-backup="${esc2(name)}">${I.folder()} \u9009\u62E9</button>${backup ? `<button type="button" class="ghost" data-clear-group-backup="${esc2(name)}">\u6E05\u9664</button>` : ""}</span></td><td class="groups-actions-col"><button type="button" class="ghost" data-rename-group="${esc2(name)}">\u91CD\u547D\u540D</button><button type="button" class="ghost" data-delete-group="${esc2(name)}">\u5220\u9664</button></td></tr>`;
-      }).join("")}</tbody></table>`,
-      "settings-panel-flush"
-    ) : settingsPanel(
-      `<p class="settings-empty">\u8FD8\u6CA1\u6709\u5206\u7EC4\u3002\u65B0\u5EFA\u540E\u5373\u53EF\u5728\u6587\u7AE0\u4E2D\u9009\u7528\uFF0C\u5E76\u4E3A\u6BCF\u4E2A\u5206\u7EC4\u8BBE\u7F6E\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84\u3002</p>`
-    ))
-  });
-  const body = settingsTab === "config" ? configBody : settingsTab === "agents" ? agentsBody : settingsTab === "accounts" ? accountsBody : settingsTab === "skills" ? `<div id="skills-settings-root"></div>` : groupsBody;
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BBE\u7F6E</h1></div></header><section class="dashboard settings"><nav class="settings-tabs" role="tablist">${tabs.map(
-    (t) => `<button type="button" role="tab" data-settings-tab="${t.id}" aria-selected="${settingsTab === t.id}" class="${settingsTab === t.id ? "active" : ""}">${t.title}</button>`
-  ).join("")}</nav><div class="settings-body">${body}</div></section>`;
+  $("#main").innerHTML = settingsHtml(settingsTab, state, accountList());
   $$("[data-settings-tab]").forEach(
     (b) => b.onclick = () => {
       settingsTab = b.dataset.settingsTab;
@@ -36082,7 +36902,7 @@ function renderSettings() {
       try {
         await api("update-open-releases");
       } catch (e) {
-        toast(e.message || "\u65E0\u6CD5\u6253\u5F00\u53D1\u5E03\u9875");
+        toastError(e, "\u65E0\u6CD5\u6253\u5F00\u53D1\u5E03\u9875");
       }
     };
     $("#check-update").onclick = () => checkForAppUpdate({ manual: true });
@@ -36098,7 +36918,7 @@ function renderSettings() {
         await applyAccountState(result);
         toast("\u5DF2\u5207\u6362\u5185\u5BB9\u4ED3\u5E93");
       } catch (e) {
-        toast(e.message || "\u5207\u6362\u5931\u8D25");
+        toastError(e, "\u5207\u6362\u5931\u8D25");
       }
     };
     $("#refresh-vault").onclick = () => refreshVault();
@@ -36118,7 +36938,7 @@ function renderSettings() {
           );
           toast("\u5DF2\u521B\u5EFA\u8D26\u53F7");
         } catch (e) {
-          toast(e.message || "\u521B\u5EFA\u5931\u8D25");
+          toastError(e, "\u521B\u5EFA\u5931\u8D25");
         }
       };
     if (registerBtn) registerBtn.onclick = () => pickAndRegisterAccountFolder();
@@ -36138,7 +36958,7 @@ function renderSettings() {
         await applyAccountState(await api("group-upsert", { name }));
         toast("\u5206\u7EC4\u5DF2\u521B\u5EFA");
       } catch (e) {
-        toast(e.message || "\u521B\u5EFA\u5931\u8D25");
+        toastError(e, "\u521B\u5EFA\u5931\u8D25");
       }
     };
     $$("[data-rename-group]").forEach((b) => {
@@ -36158,7 +36978,7 @@ function renderSettings() {
           );
           toast("\u5DF2\u91CD\u547D\u540D");
         } catch (e) {
-          toast(e.message || "\u91CD\u547D\u540D\u5931\u8D25");
+          toastError(e, "\u91CD\u547D\u540D\u5931\u8D25");
         }
       };
     });
@@ -36173,7 +36993,7 @@ function renderSettings() {
           await applyAccountState(await api("group-delete", { name }));
           toast("\u5DF2\u5220\u9664\u5206\u7EC4");
         } catch (e) {
-          toast(e.message || "\u5220\u9664\u5931\u8D25");
+          toastError(e, "\u5220\u9664\u5931\u8D25");
         }
       };
     });
@@ -36191,7 +37011,7 @@ function renderSettings() {
           );
           toast("\u5DF2\u6E05\u9664\u5206\u7EC4\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84");
         } catch (e) {
-          toast(e.message || "\u6E05\u9664\u5931\u8D25");
+          toastError(e, "\u6E05\u9664\u5931\u8D25");
         }
       };
     });
@@ -36202,7 +37022,7 @@ async function syncAllGroupedArticles() {
   const paths = groupedArchivePaths(state);
   if (!paths.length) return toast("\u6CA1\u6709\u5DF2\u5206\u7EC4\u7684\u5DF2\u53D1\u5E03\u6587\u7AE0");
   await backupPublishedArticle(paths, {
-    label: `\u5168\u90E8\u6709\u5206\u7EC4\u7684 ${paths.length} \u7BC7\u6587\u7AE0`
+    label: `\u5168\u90E8\u6709\u5206\u7EC4\u7684 ${fmtCount(paths.length)} \u7BC7\u6587\u7AE0`
   });
 }
 async function pickGroupBackupPath(name) {
@@ -36218,7 +37038,7 @@ async function pickGroupBackupPath(name) {
     );
     toast("\u5206\u7EC4\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84\u5DF2\u4FDD\u5B58");
   } catch (e) {
-    toast(e.message || "\u8BBE\u7F6E\u5931\u8D25");
+    toastError(e, "\u8BBE\u7F6E\u5931\u8D25");
   }
 }
 async function pickAccountBackupPath(accountId) {
@@ -36234,7 +37054,7 @@ async function pickAccountBackupPath(accountId) {
     );
     toast("\u9ED8\u8BA4\u5907\u4EFD\u8DEF\u5F84\u5DF2\u4FDD\u5B58");
   } catch (e) {
-    toast(e.message || "\u8BBE\u7F6E\u5931\u8D25");
+    toastError(e, "\u8BBE\u7F6E\u5931\u8D25");
   }
 }
 function pickImageFile() {
@@ -36276,7 +37096,7 @@ async function pickAndSetAccountAvatar(accountId) {
     await applyAccountState(result);
     toast("\u5934\u50CF\u5DF2\u66F4\u65B0");
   } catch (e) {
-    toast(e.message || "\u5934\u50CF\u66F4\u65B0\u5931\u8D25");
+    toastError(e, "\u5934\u50CF\u66F4\u65B0\u5931\u8D25");
   }
 }
 async function pickAndRegisterAccountFolder() {
@@ -36295,7 +37115,7 @@ async function pickAndRegisterAccountFolder() {
     await applyAccountState(result);
     toast("\u5DF2\u6DFB\u52A0\u8D26\u53F7");
   } catch (e) {
-    toast(e.message || "\u6DFB\u52A0\u5931\u8D25");
+    toastError(e, "\u6DFB\u52A0\u5931\u8D25");
   }
 }
 async function pickAccountFolderOnWeb() {
@@ -36336,6 +37156,135 @@ async function applyAccountState(result) {
   await refreshDraftProjects();
   render2();
 }
+async function switchAccount(id) {
+  sync();
+  await persist();
+  account = id;
+  publishedSelection = /* @__PURE__ */ new Set();
+  current = state.documents.find((d) => sameAccount(d.account, account));
+  pending = null;
+  calScope = "account";
+  calSelected = null;
+  loadCollapsedProjects();
+  await refreshDraftProjects();
+}
+async function openDraft(id) {
+  sync();
+  const doc3 = state.documents.find((d) => d.id === id);
+  if (!doc3) return;
+  if (!sameAccount(doc3.account, account)) await switchAccount(doc3.account);
+  await persist();
+  current = doc3;
+  page = "write";
+  pending = null;
+  render2();
+}
+async function openPublishedAnywhere(rel, from2) {
+  const owner = (state.archives || []).find((a) => a.path === rel)?.account || rel.split("/")[0];
+  if (owner && !sameAccount(owner, account)) await switchAccount(owner);
+  await openPublishedPreview(rel, from2);
+}
+function resetCalendarView(scope) {
+  const now = /* @__PURE__ */ new Date();
+  calYear = now.getFullYear();
+  calMonth = now.getMonth() + 1;
+  calScope = scope;
+  calSelected = null;
+}
+function shiftCalendar(delta) {
+  const d = new Date(calYear, calMonth - 1 + delta, 1);
+  calYear = d.getFullYear();
+  calMonth = d.getMonth() + 1;
+  calSelected = null;
+  render2();
+}
+async function scheduleDraft(id, date) {
+  const doc3 = state.documents.find((d) => d.id === id);
+  if (!doc3) return;
+  const before = doc3.publishAt || null;
+  if (before === date) return;
+  calBusy = { id, kind: "schedule" };
+  render2();
+  try {
+    const result = await api("draft-schedule", { id, date });
+    calBusy = null;
+    await applyAccountState(result);
+    toast(
+      date ? before ? `\u5DF2\u6539\u671F\u5230 ${(0, import_calendar5.monthDay)(date)}` : `\u5DF2\u6392\u5230 ${(0, import_calendar5.monthDay)(date)}` : "\u5DF2\u53D6\u6D88\u6392\u671F"
+    );
+  } catch (e) {
+    calBusy = null;
+    render2();
+    toastError(e, "\u6392\u671F\u5931\u8D25");
+  }
+}
+function renderCalendarPage() {
+  if (!accountList().length) {
+    $("#main").innerHTML = calendarEmptyHtml();
+    return;
+  }
+  mountCalendar($("#main"), {
+    model: (0, import_calendar5.monthEvents)(state, {
+      scope: calScope === "all" ? "all" : account,
+      year: calYear,
+      month: calMonth,
+      today: (0, import_calendar5.localDate)()
+    }),
+    view: {
+      all: calScope === "all",
+      scopeLabel: accountLabelOf(accountList(), account),
+      selected: calSelected,
+      busy: calBusy,
+      accounts: accountList(),
+      focus: calFocus
+    },
+    on: {
+      scope: (scope) => {
+        calScope = scope;
+        calSelected = null;
+        render2();
+      },
+      shift: shiftCalendar,
+      today: () => {
+        resetCalendarView(calScope);
+        render2();
+      },
+      select: (date) => {
+        calSelected = date;
+        render2();
+      },
+      focus: (selector) => {
+        calFocus = selector;
+      },
+      schedule: scheduleDraft,
+      publish: (id) => publishDraft(id, () => {
+      }),
+      openDraft,
+      openPublished: (rel) => openPublishedAnywhere(rel, "calendar")
+    }
+  });
+  calFocus = "";
+}
+function renderOverviewPage() {
+  mountOverview($("#main"), {
+    model: (0, import_calendar5.overviewModel)(state, { today: (0, import_calendar5.localDate)() }),
+    accounts: accountList(),
+    on: {
+      account: async (id) => {
+        await switchAccount(id);
+        page = "dashboard";
+        render2();
+      },
+      board: () => {
+        resetCalendarView("all");
+        page = "calendar";
+        render2();
+      },
+      openDraft,
+      openPublished: (rel) => openPublishedAnywhere(rel, "overview")
+    }
+  });
+}
 async function refreshVault() {
   if (busy) return toast("AI \u6B63\u5728\u56DE\u590D\uFF0C\u8BF7\u7ED3\u675F\u540E\u5237\u65B0");
   sync();
@@ -36357,7 +37306,7 @@ async function refreshVault() {
         m.remove();
         await apply2(result);
       } catch (e) {
-        toast(e.message);
+        toastError(e, "\u5237\u65B0\u5931\u8D25");
       }
     };
     return;
@@ -36365,7 +37314,7 @@ async function refreshVault() {
   try {
     await apply2(await api("refresh"));
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u5237\u65B0\u5931\u8D25");
   }
 }
 function putTag(reference, doc3 = current, session = conversation(doc3)) {
@@ -36436,7 +37385,7 @@ async function uploadChatFiles() {
     if (added.some((r) => r.status !== "ready"))
       toast("\u90E8\u5206\u6587\u4EF6\u672A\u80FD\u63D0\u53D6\u6587\u5B57\uFF0C\u8BF7\u5728\u9879\u76EE\u7D20\u6750\u4E2D\u67E5\u770B\u539F\u56E0");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u4E0A\u4F20\u5931\u8D25");
   } finally {
     if (button.isConnected) button.disabled = false;
   }
@@ -36475,7 +37424,7 @@ async function chooseChatFile() {
         c.composerPosition = insertionPosition;
         putTag({ kind: "file", fileId: r.id, label: r.name }, doc3, c);
       } catch (err) {
-        toast(err.message);
+        toastError(err, "\u6DFB\u52A0\u5931\u8D25");
       }
     };
     const list2 = () => {
@@ -36499,7 +37448,7 @@ async function chooseChatFile() {
     list2();
     $("#reference-search").focus();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u52A0\u8F7D\u5931\u8D25");
   }
 }
 function openPreview({
@@ -36541,140 +37490,142 @@ async function renderMaterials() {
   const drafts = state.documents.filter((d) => sameAccount(d.account, account));
   if (materialsFilter !== "all" && !drafts.some((d) => d.id === materialsFilter))
     materialsFilter = "all";
+  const images = galleryImages(state, account);
+  if (galleryFilter && !images.some((it) => it.articles.includes(galleryFilter)))
+    galleryFilter = "";
   const uploadTarget = materialsFilter !== "all" ? drafts.find((d) => d.id === materialsFilter) : sameAccount(current?.account, account) ? current : drafts[0];
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7D20\u6750\u5E93</h1></div><div class="header-actions"><select id="material-filter" aria-label="\u6309\u6587\u7AE0\u7B5B\u9009\u7D20\u6750"><option value="all">\u5168\u90E8\u7D20\u6750</option>${drafts.map((d) => `<option value="${d.id}">${esc2(d.title)}</option>`).join("")}</select><button id="upload-reference" class="primary" ${uploadTarget ? "" : "disabled"}>${I.upload()} \u4E0A\u4F20\u6587\u4EF6</button></div></header><section class="dashboard"><div id="project-files" class="material-cards"></div></section>`;
-  $("#material-filter").value = materialsFilter;
-  $("#material-filter").onchange = (e) => {
-    materialsFilter = e.target.value;
+  const tab2 = materialsTab;
+  const seq = ++materialsSeq;
+  const stale = () => seq !== materialsSeq || page !== "materials";
+  $("#main").innerHTML = libraryHtml({
+    tab: tab2,
+    images,
+    drafts,
+    imageFilter: galleryFilter,
+    fileFilter: materialsFilter,
+    fileCount: materialsCount,
+    hasUploadTarget: !!uploadTarget
+  });
+  const rerender = () => {
     $("#reference-drawer")?.remove();
     $("#published-drawer")?.remove();
-    if (materialsFilter !== "all")
-      current = state.documents.find((d) => d.id === materialsFilter) || current;
     renderMaterials();
   };
-  const draw = async (list2) => {
-    if (page !== "materials") return;
-    const filtered = materialsFilter === "all" ? list2 : list2.filter(
-      (m) => (m.usedBy || []).some((u) => u.id === materialsFilter)
-    );
-    const rows = await Promise.all(filtered.map(hydrateMaterialPreview));
-    $("#project-files").innerHTML = rows.map((r) => materialPreviewCardHTML(r, { showRefCount: true })).join("") || '<div class="empty-state"><img src="assets/empty-materials.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u7A7A\u7A7A\u5982\u4E5F</p></div>';
-    $$("#project-files [data-ref-preview]").forEach(
-      (b) => b.onclick = async () => {
-        try {
-          const r = await api("materials-read", b.dataset.refPreview);
-          openPreview({
-            title: r.name,
-            text: r.text || r.error,
-            path: r.path,
-            reference: r.status === "ready" ? r : null,
-            material: r,
-            doc: uploadTarget || current
-          });
-        } catch (e) {
-          toast(e.message);
-        }
+  bindLibraryHeader($("#main"), {
+    tab: (key) => {
+      materialsTab = key;
+      rerender();
+    },
+    filter: (value) => {
+      if (tab2 === "images") galleryFilter = value;
+      else {
+        materialsFilter = value;
+        if (materialsFilter !== "all")
+          current = state.documents.find((d) => d.id === materialsFilter) || current;
       }
-    );
-    $$("[data-material]").forEach((card) => {
-      card.oncontextmenu = (e) => {
-        e.preventDefault();
-        const id = card.dataset.material;
-        const items = [
-          {
-            label: "\u5220\u9664\u7D20\u6750",
-            danger: true,
-            run: async () => {
-              if (!confirm("\u786E\u5B9A\u5220\u9664\u6B64\u7D20\u6750\uFF1F\u5C06\u4ECE\u6240\u6709\u6587\u7AE0\u89E3\u9664\u5F15\u7528\u3002")) return;
-              try {
-                draw(await api("materials-delete", id));
-                toast("\u7D20\u6750\u5DF2\u5220\u9664");
-              } catch (err) {
-                toast(err.message);
-              }
-            }
+      rerender();
+    }
+  });
+  const setCount = (list2) => {
+    materialsCount = list2.length;
+    setSegCount($('[data-lib-tab="files"]'), materialsCount);
+  };
+  if (tab2 === "images") {
+    const items = galleryFilter ? images.filter((it) => it.articles.includes(galleryFilter)) : images;
+    const grid = $("#gallery-grid");
+    grid.innerHTML = galleryGridHTML(items);
+    bindGalleryCopy(grid, items, { api, toast, assetUrl });
+  } else {
+    $("#project-files").innerHTML = libraryNoticeHtml("\u6B63\u5728\u8BFB\u53D6\u7D20\u6750\u2026");
+    bindLibraryUpload($("#upload-reference"), async () => {
+      if (!uploadTarget) return toast("\u8BF7\u5148\u521B\u5EFA\u4E00\u7BC7\u8349\u7A3F\u518D\u4E0A\u4F20");
+      try {
+        if (!await persist()) return;
+        const list2 = await uploadProjectFiles(uploadTarget.id);
+        if (stale() || !list2) return;
+        const next2 = await api("materials-list", { account });
+        if (stale()) return;
+        setCount(next2);
+        draw(next2);
+      } catch (e) {
+        toastError(e, "\u4E0A\u4F20\u5931\u8D25");
+      }
+    });
+  }
+  const draw = async (list2) => {
+    if (stale() || tab2 !== "files") return;
+    await drawLibraryFiles($("#project-files"), list2, {
+      articleId: materialsFilter,
+      hydrate: hydrateMaterialPreview,
+      on: {
+        preview: async (id) => {
+          try {
+            const r = await api("materials-read", id);
+            openPreview({
+              title: r.name,
+              text: r.text || r.error,
+              path: r.path,
+              reference: r.status === "ready" ? r : null,
+              material: r,
+              doc: uploadTarget || current
+            });
+          } catch (e) {
+            toastError(e, "\u6253\u5F00\u5931\u8D25");
           }
-        ];
-        if (materialsFilter !== "all" && uploadTarget) {
-          items.unshift({
-            label: "\u5173\u8054\u5230\u5F53\u524D\u7B5B\u9009\u6587\u7AE0",
-            run: async () => {
-              try {
-                await api("materials-link", {
-                  articleId: uploadTarget.id,
-                  id
-                });
-                draw(await api("materials-list", { account }));
-                toast("\u5DF2\u5173\u8054");
-              } catch (err) {
-                toast(err.message);
+        },
+        menu: (id, x, y) => showContextMenu(
+          x,
+          y,
+          fileMenuItems(
+            {
+              id,
+              linkTo: materialsFilter !== "all" && uploadTarget ? uploadTarget.id : null
+            },
+            {
+              remove: async (fileId) => {
+                if (!confirm("\u786E\u5B9A\u5220\u9664\u6B64\u7D20\u6750\uFF1F\u5C06\u4ECE\u6240\u6709\u6587\u7AE0\u89E3\u9664\u5F15\u7528\u3002"))
+                  return;
+                try {
+                  const next2 = await api("materials-delete", fileId);
+                  if (stale()) return;
+                  setCount(next2);
+                  draw(next2);
+                  toast("\u7D20\u6750\u5DF2\u5220\u9664");
+                } catch (err) {
+                  toastError(err, "\u5220\u9664\u5931\u8D25");
+                }
+              },
+              link: async (fileId, articleId) => {
+                try {
+                  await api("materials-link", { articleId, id: fileId });
+                  const next2 = await api("materials-list", { account });
+                  if (stale()) return;
+                  draw(next2);
+                } catch (err) {
+                  toastError(err, "\u5173\u8054\u5931\u8D25");
+                }
               }
             }
-          });
-        }
-        showContextMenu(e.clientX, e.clientY, items);
-      };
+          )
+        )
+      }
     });
   };
-  $("#upload-reference").onclick = async () => {
-    if (!uploadTarget) return toast("\u8BF7\u5148\u521B\u5EFA\u4E00\u7BC7\u8349\u7A3F\u518D\u4E0A\u4F20");
-    const b = $("#upload-reference");
-    b.disabled = true;
-    b.textContent = "\u4E0A\u4F20\u4E2D\u2026";
-    try {
-      if (!await persist()) return;
-      const list2 = await uploadProjectFiles(uploadTarget.id);
-      if (list2) draw(await api("materials-list", { account }));
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      if (b.isConnected) {
-        b.disabled = false;
-        b.innerHTML = `${I.upload()} \u4E0A\u4F20\u6587\u4EF6`;
-      }
-    }
-  };
   try {
-    draw(await api("materials-list", { account }));
+    const list2 = await api("materials-list", { account });
+    if (stale()) return;
+    setCount(list2);
+    if (tab2 === "files") await draw(list2);
   } catch (e) {
-    toast(e.message);
+    if (stale()) return;
+    console.error(e);
+    if (tab2 !== "files") return;
+    $("#project-files").innerHTML = libraryNoticeHtml(
+      "\u7D20\u6750\u8BFB\u53D6\u5931\u8D25" + userReason(e),
+      { retry: true }
+    );
+    $("[data-lib-retry]").onclick = () => rerender();
   }
-}
-function renderGallery() {
-  const all = galleryImages(state, account);
-  const titles = [];
-  for (const it of all)
-    for (const t of it.articles) if (!titles.includes(t)) titles.push(t);
-  if (galleryFilter && !titles.includes(galleryFilter)) galleryFilter = "";
-  const items = galleryFilter ? all.filter((it) => it.articles.includes(galleryFilter)) : all;
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u753B\u5ECA</h1></div><div class="header-actions"><select id="gallery-filter" aria-label="\u6309\u6587\u7AE0\u7B5B\u9009\u56FE\u7247"><option value="">\u5168\u90E8\u56FE\u7247</option>${titles.map((t) => `<option value="${esc2(t)}">${esc2(t)}</option>`).join("")}</select><span class="muted">\u5171 ${items.length} \u5F20\u56FE\u7247</span></div></header><section class="dashboard"><div id="gallery-grid" class="gallery-grid">${galleryGridHTML(items)}</div></section>`;
-  $("#gallery-filter").value = galleryFilter;
-  $("#gallery-filter").onchange = (e) => {
-    galleryFilter = e.target.value;
-    renderGallery();
-  };
-  $$("#gallery-grid [data-gallery-copy]").forEach((b) => {
-    b.onclick = async () => {
-      const item = items[+b.dataset.galleryCopy];
-      if (!item) return;
-      b.disabled = true;
-      try {
-        const blob = await (await fetch(assetUrl(item.src))).blob();
-        await api("copy", {
-          text: `![\u56FE\u7247](${item.src})`,
-          image: {
-            bytes: new Uint8Array(await blob.arrayBuffer()),
-            type: blob.type || "image/png"
-          }
-        });
-        toast("\u5DF2\u590D\u5236\u56FE\u7247");
-      } catch (e) {
-        toast(e.message || "\u590D\u5236\u5931\u8D25");
-      } finally {
-        if (b.isConnected) b.disabled = false;
-      }
-    };
-  });
 }
 async function renderAccountDetail() {
   const a = account;
@@ -36693,9 +37644,12 @@ async function renderAccountDetail() {
     { id: "skills", title: "\u6280\u80FD" }
   ];
   const shell = (body) => {
-    $("#main").innerHTML = `<header><div class="header-lead account-detail-lead"><button type="button" class="ghost icon-btn" id="account-detail-back" title="\u8D26\u53F7\u5217\u8868" aria-label="\u8FD4\u56DE\u8D26\u53F7\u5217\u8868">${I.chevronLeft({ size: 22 })}</button><h1 class="dashboard-tagline">${esc2(acc.label)}</h1></div><div class="header-actions"><button type="button" class="danger" id="account-unregister">\u79FB\u9664\u8D26\u53F7</button></div></header><section class="dashboard account-detail settings"><nav class="settings-tabs account-detail-tabs" role="tablist">${tabs.map(
-      (t) => `<button type="button" role="tab" data-account-tab="${t.id}" aria-selected="${accountDetailTab === t.id}" class="${accountDetailTab === t.id ? "active" : ""}">${t.title}</button>`
-    ).join("")}</nav><div id="account-detail-body" class="settings-body">${body}</div></section>`;
+    $("#main").innerHTML = accountDetailShellHtml({
+      label: acc.label,
+      tabs,
+      activeTab: accountDetailTab,
+      body
+    });
     $("#account-detail-back").onclick = async () => {
       if (saveProfileEditor && !await saveProfileEditor()) return;
       page = "settings";
@@ -36714,7 +37668,7 @@ async function renderAccountDetail() {
         await applyAccountState(await api("account-unregister", { id: a }));
         toast("\u5DF2\u79FB\u9664\u8D26\u53F7");
       } catch (e) {
-        toast(e.message || "\u79FB\u9664\u5931\u8D25");
+        toastError(e, "\u79FB\u9664\u5931\u8D25");
       }
     };
     $$("[data-account-tab]").forEach((b) => {
@@ -36727,46 +37681,15 @@ async function renderAccountDetail() {
     });
   };
   if (accountDetailTab === "detail") {
-    const backup = state.backupPaths?.[a] || "";
-    const wx = state.wechatAccounts?.[a] || (state.wechat?.appId || state.wechat?.appSecret ? state.wechat : {}) || {};
     const xMode = normalizeAccountMode(acc.mode) === "x";
-    const sections = [
-      settingsSection({
-        title: "\u57FA\u672C\u4FE1\u606F",
-        control: settingsPanel(
-          `<div class="account-overview-top"><button type="button" class="account-avatar-btn account-avatar-lg" id="account-set-avatar" title="${acc.avatar ? "\u66F4\u6362\u5934\u50CF" : "\u6DFB\u52A0\u5934\u50CF"}" aria-label="\u4E3A ${esc2(acc.label)} ${acc.avatar ? "\u66F4\u6362\u5934\u50CF" : "\u6DFB\u52A0\u5934\u50CF"}">${accountAvatarHtml(acc, "lg")}</button><div class="account-overview-info"><h2>${esc2(acc.label)}</h2><div class="account-stat-meta"><span class="account-mode-tag">${esc2(accountModeLabel(acc.mode))}</span><span>${acc.drafts ?? 0} \u8349\u7A3F</span><span>${acc.archives ?? 0} \u5F52\u6863</span><span>${acc.files ?? 0} \u6587\u4EF6</span><span>${formatBytes(acc.bytes)}</span></div></div></div>`
-        )
-      }),
-      settingsSection({
-        title: "\u672C\u5730\u5907\u4EFD",
-        control: settingsPanel(
-          settingsField(
-            "\u5907\u4EFD\u8DEF\u5F84",
-            `<span class="settings-path-row"><input type="text" value="${esc2(backup)}" placeholder="\u672A\u8BBE\u7F6E\uFF0C\u540C\u6B65\u65F6\u53EF\u9009\u62E9" readonly><button type="button" id="account-pick-backup">${I.folder()} \u9009\u62E9</button>${backup ? `<button type="button" class="ghost" id="account-clear-backup">\u6E05\u9664</button>` : ""}</span>`
-          )
-        )
+    shell(
+      accountDetailHtml({
+        acc,
+        xMode,
+        backup: state.backupPaths?.[a] || "",
+        wechat: state.wechatAccounts?.[a] || (state.wechat?.appId || state.wechat?.appSecret ? state.wechat : {}) || {}
       })
-    ];
-    if (!xMode) {
-      sections.push(
-        settingsSection({
-          title: "\u5FAE\u4FE1\u516C\u4F17\u53F7",
-          control: settingsPanel(
-            settingsField(
-              "AppID",
-              `<input id="wechat-appid" value="${esc2(wx.appId || "")}" placeholder="wx\u2026" autocomplete="off">`
-            ) + settingsField(
-              "AppSecret",
-              `<input id="wechat-secret" type="password" value="${esc2(wx.appSecret || "")}" placeholder="\u5BC6\u94A5" autocomplete="off">`
-            ) + settingsField(
-              "\u9ED8\u8BA4\u4F5C\u8005",
-              `<input id="wechat-author" value="${esc2(wx.author || "")}" placeholder="\u53EF\u9009" autocomplete="off">`
-            ) + `<p class="settings-hint">\u6BCF\u4E2A\u8D26\u53F7\u72EC\u7ACB\u914D\u7F6E\uFF0C\u63A8\u9001\u8349\u7A3F\u65F6\u4F7F\u7528\u5F53\u524D\u6587\u7AE0\u6240\u5C5E\u8D26\u53F7\u7684\u51ED\u8BC1\u3002</p><div class="settings-panel-footer"><button type="button" id="wechat-test">\u6D4B\u8BD5\u8FDE\u63A5</button><button type="button" class="primary" id="save-wechat">\u4FDD\u5B58</button></div>`
-          )
-        })
-      );
-    }
-    shell(sections.join(""));
+    );
     $("#account-set-avatar").onclick = () => pickAndSetAccountAvatar(a);
     $("#account-pick-backup").onclick = () => pickAccountBackupPath(a);
     if ($("#account-clear-backup"))
@@ -36777,7 +37700,7 @@ async function renderAccountDetail() {
           );
           toast("\u5DF2\u6E05\u9664\u9ED8\u8BA4\u5907\u4EFD\u8DEF\u5F84");
         } catch (e) {
-          toast(e.message || "\u6E05\u9664\u5931\u8D25");
+          toastError(e, "\u6E05\u9664\u5931\u8D25");
         }
       };
     if (!xMode) {
@@ -36798,7 +37721,7 @@ async function renderAccountDetail() {
           await api("wechat-test-token", { account: a });
           toast("\u516C\u4F17\u53F7\u51ED\u8BC1\u6709\u6548");
         } catch (e) {
-          toast(e.message || "\u8FDE\u63A5\u5931\u8D25");
+          toastError(e, "\u8FDE\u63A5\u5931\u8D25");
         }
       };
       $("#save-wechat").onclick = () => {
@@ -36828,25 +37751,7 @@ async function renderAccountDetail() {
     if (page !== "account" || account !== a || accountDetailTab !== "settings")
       return;
     const draw = () => {
-      const metricsCount = state.metrics.filter((r) => r["\u8D26\u53F7"] === a).length;
-      const body = model.definitions.map((d) => {
-        let extra = "";
-        if (d.id === "learning") {
-          extra = `<p class="settings-hint">\u5F53\u524D\u8D26\u53F7\u6709 ${metricsCount} \u7BC7\u5F52\u6863\u6570\u636E\u3002\u5355\u7BC7\u6CE2\u52A8\u4E0D\u4EE3\u8868\u8868\u8FBE\u65B9\u5F0F\u7684\u56E0\u679C\u6548\u679C\u3002</p>`;
-        }
-        if (d.id === "examples" && model.legacy?.some((f) => f.editable)) {
-          extra = `<details class="settings-legacy"><summary>\u67E5\u770B\u65E7 Profile \u8D44\u6599\uFF08\u53EA\u8BFB\uFF09</summary><div class="material-cards">${model.legacy.filter((f) => f.editable).map(
-            (f) => `<button type="button" class="material-card" data-model-legacy="${esc2(f.path)}"><strong>${esc2(f.path)}</strong></button>`
-          ).join("")}</div></details>`;
-        }
-        return settingsSection({
-          title: d.title,
-          control: settingsPanel(
-            `<textarea id="model-text-${d.id}" class="settings-model-text" rows="8" maxlength="${d.limit}">${esc2(model.modules[d.id] || "")}</textarea>` + extra + `<div class="settings-panel-footer settings-panel-footer-split"><small class="settings-hint">${d.limit} \u5B57\u4EE5\u5185</small><button type="button" class="primary" data-save-model="${d.id}">\u4FDD\u5B58</button></div>`
-          )
-        });
-      }).join("");
-      shell(body);
+      shell(accountModelHtml({ model, metricsCount: state.metrics.filter((r) => r["\u8D26\u53F7"] === a).length }));
       const collectModules = () => {
         const next2 = { ...model.modules };
         let changed2 = false;
@@ -36870,7 +37775,7 @@ async function renderAccountDetail() {
           toast("\u5F53\u524D\u8BBE\u5B9A\u5DF2\u4FDD\u5B58\uFF0C\u4E0A\u4E00\u7248\u5DF2\u7559\u5B58");
           return true;
         } catch (e) {
-          toast(e.message);
+          toastError(e, "\u4FDD\u5B58\u5931\u8D25");
           return false;
         }
       };
@@ -36892,31 +37797,13 @@ async function renderAccountDetail() {
     };
     draw();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "\u52A0\u8F7D\u5931\u8D25");
   }
 }
 function renderCalendar(rows) {
-  const local = /* @__PURE__ */ new Date(), today = [
-    local.getFullYear(),
-    String(local.getMonth() + 1).padStart(2, "0"),
-    String(local.getDate()).padStart(2, "0")
-  ].join("-");
-  const years = [
-    .../* @__PURE__ */ new Set([
-      local.getFullYear(),
-      ...rows.map((r) => (0, import_calendar.validDate)(r["\u65E5\u671F"])).filter(Boolean).map((d) => +d.slice(0, 4))
-    ])
-  ].sort((a, b) => b - a);
-  const c = (0, import_calendar.calendar)(rows, heatmapYear, today);
   const node = $("#publishing-calendar");
   if (!node) return;
-  const heatTip = (d) => {
-    const head = `${d.date}${d.date === today ? " \xB7 \u4ECA\u5929" : ""} \xB7 ${d.count} \u7BC7${d.future ? "\uFF08\u672A\u6765\u65E5\u671F\uFF09" : ""}`;
-    return d.titles.length ? head + "\n" + d.titles.join("\n") : head;
-  };
-  const summary = (0, import_calendar.publishSummary)(rows, today);
-  const summaryText = summary ? `\u60A8\u5DF2\u5199\u4F5C ${summary.writingDays} \u5929\uFF0C\u5171\u53D1\u5E03 ${summary.published} \u7BC7\uFF0C\u5E73\u5747 ${summary.avgDays} \u5929\u53D1\u5E03\u4E00\u7BC7\uFF0C\u4E0A\u4E00\u6B21\u66F4\u65B0\u662F\u5728 ${summary.daysSinceLast} \u5929\u524D` : "\u6682\u65E0\u6709\u6548\u53D1\u5E03\u8BB0\u5F55";
-  node.innerHTML = `<div class="row"><h3>\u53D1\u5E03\u70ED\u529B\u56FE</h3><select id="heatmap-year" aria-label="\u70ED\u529B\u56FE\u5E74\u4EFD">${years.map((y) => `<option ${y === heatmapYear ? "selected" : ""}>${y}</option>`).join("")}</select></div><p>${summaryText}</p><div class="heatmap-scroll"><div class="heatmap-grid" role="group" aria-label="\u6BCF\u65E5\u53D1\u5E03\u6570\u91CF">${"<span></span>".repeat(c.offset)}${c.days.map((d) => `<button class="heatmap-day level-${Math.min(d.count, 4)} ${d.future ? "future" : ""} ${d.date === today ? "is-today" : ""}" ${d.date === today ? 'aria-current="date"' : ""} data-heat-date="${d.date}" title="${esc2(heatTip(d))}" aria-label="${esc2(heatTip(d).replace(/\n/g, "\uFF0C"))}"></button>`).join("")}</div></div>`;
+  node.innerHTML = heatmapHtml(rows, { year: heatmapYear, today: (0, import_calendar5.localDate)() });
   $("#heatmap-year").onchange = (e) => {
     heatmapYear = +e.target.value;
     renderCalendar(rows);
@@ -37007,7 +37894,7 @@ async function checkForAppUpdate(opts = {}) {
     }
     return info;
   } catch (e) {
-    if (opts.manual) toast(e.message || "\u68C0\u6D4B\u66F4\u65B0\u5931\u8D25");
+    if (opts.manual) toastError(e, "\u68C0\u6D4B\u66F4\u65B0\u5931\u8D25");
     return null;
   }
 }
@@ -37021,7 +37908,7 @@ async function installAppUpdate() {
     toast("\u6B63\u5728\u91CD\u542F\u4EE5\u5B8C\u6210\u5B89\u88C5\u2026", { sticky: true });
   } catch (e) {
     hideToast();
-    toast(e.message || "\u66F4\u65B0\u5931\u8D25");
+    toastError(e, "\u66F4\u65B0\u5931\u8D25");
   } finally {
     stop();
   }
@@ -37052,10 +37939,12 @@ if (isWeb()) {
 
 lucide/dist/esm/icons/at-sign.mjs:
 lucide/dist/esm/icons/bold.mjs:
+lucide/dist/esm/icons/calendar.mjs:
 lucide/dist/esm/icons/chevron-down.mjs:
 lucide/dist/esm/icons/chevron-left.mjs:
 lucide/dist/esm/icons/chevron-right.mjs:
 lucide/dist/esm/icons/circle-user.mjs:
+lucide/dist/esm/icons/columns-3.mjs:
 lucide/dist/esm/icons/copy.mjs:
 lucide/dist/esm/icons/external-link.mjs:
 lucide/dist/esm/icons/eye.mjs:
@@ -37067,7 +37956,6 @@ lucide/dist/esm/icons/heading-1.mjs:
 lucide/dist/esm/icons/heading-2.mjs:
 lucide/dist/esm/icons/image-down.mjs:
 lucide/dist/esm/icons/image-plus.mjs:
-lucide/dist/esm/icons/images.mjs:
 lucide/dist/esm/icons/italic.mjs:
 lucide/dist/esm/icons/layout-dashboard.mjs:
 lucide/dist/esm/icons/library.mjs:

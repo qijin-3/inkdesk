@@ -1,5 +1,5 @@
 const {_electron:electron}=require('@playwright/test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {AgentUsage}=require("../../agent-usage.cjs");
+const {AgentUsage}=require("../agent-usage.cjs");
 (async()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aside-usage-ui-'));let app;try{
  const root=path.join(dir,'Content_OS');for(const sub of ['00_Profile','01_Topics','02_Drafts','03_Archive'])fs.mkdirSync(path.join(root,'Demo_AI',sub),{recursive:true});
  const usage=new AgentUsage(dir);let id=usage.begin({provider:'codex',conversationId:'c',articleId:'a'});usage.end(id,'success',{total:2345});id=usage.begin({provider:'cursor',conversationId:'c',articleId:'a'});usage.end(id,'success',null);

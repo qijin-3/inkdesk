@@ -80,6 +80,7 @@ class DeskCore {
   createDraftProject(data) { return Materials.createDraftProject(this, data); }
   deleteDraftProject(data) { return Materials.deleteDraftProject(this, data); }
   moveDraft(data) { return Materials.moveDraft(this, data); }
+  scheduleDraft(payload) { return Materials.scheduleDraft(this, payload); }
   projectUpload(payload) { return Materials.projectUpload(this, payload); }
   finalize(payload) { return Materials.finalize(this, payload); }
   toDraft(rel) { return Materials.toDraft(this, rel); }

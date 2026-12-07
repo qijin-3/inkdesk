@@ -87,3 +87,34 @@ test("draftsSidebarHtml 空态、收起态与项目头转义", () => {
   assert.match(html, /4 字/);
   assert.match(html, /data-toggle-project="空的"/);
 });
+
+test("占位标题：新名是「未命名草稿」；旧文档里的「未命名文章」仍按占位处理，显示时换成新名", () => {
+  assert.equal(mod.PLACEHOLDER_TITLE, "未命名草稿");
+  assert.equal(mod.isPlaceholderTitle(""), true);
+  assert.equal(mod.isPlaceholderTitle("未命名草稿"), true);
+  assert.equal(mod.isPlaceholderTitle("未命名文章"), true, "旧文档的占位名");
+  assert.equal(mod.isPlaceholderTitle("我的标题"), false);
+  assert.equal(mod.draftDisplayTitle(""), "未命名草稿");
+  assert.equal(mod.draftDisplayTitle("未命名文章"), "未命名草稿");
+  assert.equal(mod.draftDisplayTitle("我的标题"), "我的标题");
+});
+
+test("draftsSidebarHtml 字数带千分位；旧占位标题显示为「未命名草稿」", () => {
+  const html = mod.draftsSidebarHtml(
+    [
+      {
+        id: "x",
+        path: "A/02_Drafts/t.md",
+        title: "未命名文章",
+        updated: "2026-09-29T00:00:00.000Z",
+        body: "字".repeat(26947),
+      },
+      { id: "y", path: "A/02_Drafts/u.md", title: "新草稿", body: "一二三" },
+    ],
+    "y",
+    { closed: "<c/>", open: "<o/>" },
+    { collapsed: [], projects: [] },
+  );
+  assert.match(html, /<span>未命名草稿<\/span><small>[^<]*26,947 字<\/small>/);
+  assert.match(html, /<span>新草稿<\/span><small>3 字<\/small>/);
+});

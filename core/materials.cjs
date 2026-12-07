@@ -1,5 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { localDate, publishDefaults, exactDate } = require("../calendar.cjs");
+const Groups = require("./groups.cjs");
 
 /**
  * 列出素材库，并用当前草稿标题补全引用信息。
@@ -59,31 +61,35 @@ function projectUpload(core, payload) {
 }
 
 /**
- * 定稿归档；未 confirmed 时返回确认信息，由 UI 二次确认后再提交。
- * @param {string|{ id: string, confirmed?: boolean, contentSnapshot?: string }} payload
+ * 定稿归档；未 confirmed 时返回确认信息与默认值，由 UI 的发布对话框确认后再提交。
+ * 确认后带发布日期归档；文章分组配了同步文件夹时，归档后把 Markdown 复制过去，失败不影响归档。
+ * @param {string|{ id: string, confirmed?: boolean, contentSnapshot?: string, publishAt?: string }} payload
  */
 function finalize(core, payload) {
   const id = typeof payload === "string" ? payload : payload.id;
   const confirmed = typeof payload === "object" && payload.confirmed === true;
   const snapshot =
     typeof payload === "object" ? payload.contentSnapshot : undefined;
+  const picked = typeof payload === "object" ? payload.publishAt : undefined;
   if (core.active) throw Error("请等待 AI 完成后再定稿");
   core.save();
   const item = core.vault.index[id];
   if (!item || item.status !== "draft") throw Error("草稿不存在");
   const target = item.path.replace("/02_Drafts/", "/03_Archive/");
   const raw = fs.readFileSync(core.vault.p(item.path), "utf8");
+  const doc = core.store.documents.find((d) => d.id === id);
+  const { defaultDate, syncGroup } = publishDefaults(
+    doc,
+    core.store.groups,
+    localDate(),
+  );
   if (!confirmed) {
     return {
       needsConfirmation: true,
       contentSnapshot: raw,
-      message: "将这篇草稿标记为已发布并归档？",
-      detail:
-        "从：" +
-        item.path +
-        "\n移至：" +
-        target +
-        "\n\n保留版本、素材关系和对话。仅在本地 Content_OS 内移动；不会自动发布到公众号，也不会填写平台发布时间。",
+      title: doc?.title || "",
+      defaultDate,
+      syncGroup,
     };
   }
   if (
@@ -91,8 +97,23 @@ function finalize(core, payload) {
     fs.readFileSync(core.vault.p(item.path), "utf8") !== snapshot
   )
     throw Error("确认期间草稿发生变化，请重新定稿");
-  core.vault.finalize(id);
-  return { ...core.reload(), dataPath: core.data };
+  const publishAt = picked === undefined ? defaultDate : exactDate(picked);
+  if (!publishAt) throw Error("发布日期格式应为 YYYY-MM-DD");
+  core.vault.finalize(id, { publishAt });
+  let sync = null;
+  if (syncGroup) {
+    try {
+      const { path } = Groups.backupPublished(
+        core,
+        target,
+        core.store.groups[syncGroup].backupPath,
+      );
+      sync = { ok: true, group: syncGroup, path };
+    } catch (e) {
+      sync = { ok: false, group: syncGroup, path: target, error: e.message };
+    }
+  }
+  return { ...core.reload(), dataPath: core.data, sync };
 }
 
 /**
@@ -186,6 +207,22 @@ function moveDraft(core, data) {
   return { ...core.reload(), dataPath: core.data, moved };
 }
 
+/**
+ * 给草稿排期、改期或取消排期：只写 YAML「发布时间」，不留版本快照。
+ * @param {{ id: string, date: string|null }} payload date 为 YYYY-MM-DD；null 取消排期
+ */
+function scheduleDraft(core, payload) {
+  if (!payload || !("date" in payload)) throw Error("缺少日期");
+  const { id, date } = payload;
+  if (core.active) throw Error("请等待 AI 完成后再排期");
+  if (date !== null && !exactDate(date)) throw Error("日期格式应为 YYYY-MM-DD");
+  const doc = (core.store.documents || []).find((d) => d.id === id);
+  if (!doc) throw Error("草稿不存在");
+  core.save();
+  core.vault.setPublishAt(doc.path, date);
+  return { ...core.reload(), dataPath: core.data };
+}
+
 module.exports = {
   listMaterials,
   deleteDraft,
@@ -197,4 +234,5 @@ module.exports = {
   createDraftProject,
   deleteDraftProject,
   moveDraft,
+  scheduleDraft,
 };

@@ -195,12 +195,14 @@ const passthrough = new Set([
   "vault-reveal",
   "vault-open",
   "to-draft",
+  "finalize",
   "published-backup",
   "draft-delete",
   "draft-projects",
   "draft-project-create",
   "draft-project-delete",
   "draft-move",
+  "draft-schedule",
   "materials-list",
   "materials-read",
   "materials-delete",
@@ -343,29 +345,6 @@ ipcMain.handle("project-upload", async (_, data) => {
   });
   if (result.canceled) return null;
   return desk.projectUpload({ id, filePaths: result.filePaths });
-});
-
-ipcMain.handle("finalize", async (_, id) => {
-  let step = await desk.invoke("finalize", id);
-  if (step?.needsConfirmation) {
-    const result = await dialog.showMessageBox({
-      type: "question",
-      title: "确认发布并归档",
-      message: step.message,
-      detail: step.detail,
-      buttons: ["取消", "确认发布"],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    if (result.response !== 1) return null;
-    step = await desk.invoke("finalize", {
-      id,
-      confirmed: true,
-      contentSnapshot: step.contentSnapshot,
-    });
-  }
-  return step?.needsConfirmation ? null : step;
 });
 
 ipcMain.handle("image", async (_, payload = {}) => {

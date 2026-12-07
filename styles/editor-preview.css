@@ -123,6 +123,10 @@ button.secondary {
   line-height: 1.5;
   border-radius: 0;
   color: #111111;
+  display: block;
+  resize: none;
+  overflow: hidden;
+  min-height: 45px;
 }
 #title:focus,
 #title:focus-visible {
@@ -191,6 +195,8 @@ header .byline {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: #888;
   font-size: 11px;
   letter-spacing: 0.3px;
@@ -198,7 +204,8 @@ header .byline {
 }
 .publish-at-field input[type="date"] {
   width: auto;
-  min-width: 0;
+  min-width: 124px;
+  flex-shrink: 0;
   padding: 2px 6px;
   margin: 0;
   border: 1px solid #ddd;

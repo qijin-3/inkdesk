@@ -1,5 +1,6 @@
 import { diffWords, diffLines } from "diff";
-import { esc } from "./dom.js";
+import { esc, fmtCount } from "./dom.js";
+import { draftDisplayTitle } from "./draft-projects.js";
 
 /** 词级差异 HTML */
 export function diffHTML(oldText, nextText) {
@@ -92,7 +93,7 @@ export function protectStructure(oldText, nextText) {
   const missingImgs = [...new Set(imgs)].filter((s) => !next.includes(s));
   if (missingImgs.length) {
     next += (next.endsWith("\n") ? "" : "\n") + "\n" + missingImgs.join("\n") + "\n";
-    dropped.push(`已保护配图 ${missingImgs.length} 张（改后稿误删，已自动保留在原文位置附近）`);
+    dropped.push(`已保护配图 ${fmtCount(missingImgs.length)} 张（改后稿误删，已自动保留在原文位置附近）`);
   }
   const heads = String(oldText || "").split("\n").filter((l) => /^#{1,6}\s/.test(l.trim()));
   const missingHeads = [...new Set(heads)].filter((s) => !next.includes(s.trim()));
@@ -179,7 +180,7 @@ export function reviewPageHTML(plan, docTitle) {
       return `<section class="review-block" data-review-hunk="${esc(h.id)}"><div class="review-new"><div class="review-new-body" contenteditable="true" role="textbox" aria-label="改后正文，可直接编辑" data-placeholder="（已删除）" data-review-edit="${esc(h.id)}" title="点击直接编辑">${reviewNewHTML(h)}</div><div class="review-float" role="group" aria-label="第 ${i + 1} 处修改操作"><button type="button" class="review-ok" data-review-accept="${esc(h.id)}" title="接受本处（A）">✓</button><button type="button" class="review-no" data-review-reject="${esc(h.id)}" title="拒绝本处（X）">×</button></div></div><div class="review-old"><span class="review-old-plain">${reviewPlainHTML(h.old)}</span><span class="review-old-diff">${reviewOldDiffHTML(h)}</span></div></section>`;
     })
     .join("");
-  return `<div id="inline-review-list" class="review-page"><h1 class="review-title">${esc(docTitle || "未命名文章")}</h1><div class="review-article">${body}</div></div>`;
+  return `<div id="inline-review-list" class="review-page"><h1 class="review-title">${esc(draftDisplayTitle(docTitle))}</h1><div class="review-article">${body}</div></div>`;
 }
 
 /** 用一句话总结本次改写，供侧栏展示（不重复全文） */
@@ -201,5 +202,5 @@ export function summarizeRewrite(plan) {
   else reasons.push("原文 Markdown、标题层级与配图均已保留，未动大结构");
   const first = hunks[0]?.next?.trim().split("\n").find(Boolean) || "";
   const excerpt = first.length > 48 ? first.slice(0, 48) + "…" : first;
-  return `审阅总结：共 ${n} 处修改（新增约 ${add} 字 / 原文约 ${del} 字）。${reasons.join("；")}。${excerpt ? `例如：“${excerpt}”。` : ""}原文未被覆盖，可逐条接受 / 拒绝，完成后点审阅条「完成」。`;
+  return `审阅总结：共 ${fmtCount(n)} 处修改（新增约 ${fmtCount(add)} 字 / 原文约 ${fmtCount(del)} 字）。${reasons.join("；")}。${excerpt ? `例如：“${excerpt}”。` : ""}原文未被覆盖，可逐条接受 / 拒绝，完成后点审阅条「完成」。`;
 }

@@ -6,6 +6,7 @@ const { AccountModel } = require("../account-model.cjs");
 const { AgentUsage } = require("../agent-usage.cjs");
 const { within, scan } = require("../core.cjs");
 const defaults = require("./defaults.cjs");
+const Groups = require("./groups.cjs");
 
 /**
  * 初始化应用数据目录与 Content_OS 仓库。
@@ -105,6 +106,7 @@ function bindVault(core, root) {
   core.vault = new Vault(root, path.join(core.data, "assets"));
   core.knowledge = new Knowledge(core.vault, core.readerPath);
   core.accountModel = new AccountModel(core.vault, core.knowledge);
+  core.store.groups = Groups.loadGroups(core);
 }
 
 /**
@@ -223,7 +225,6 @@ function save(core) {
     followers: core.store.followers || {},
     metricDeltas: core.store.metricDeltas || {},
     backupPaths: core.store.backupPaths || {},
-    groups: core.store.groups || {},
     wechatAccounts: core.publicWechatAccounts(),
     wechat: {
       appId: core.store.wechat?.appId || "",

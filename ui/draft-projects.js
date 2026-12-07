@@ -1,7 +1,10 @@
-import { esc } from "./dom.js";
+import { esc, fmtCount } from "./dom.js";
 
-/** 占位标题：空或「未命名文章」视为未命名，可被正文首句覆盖 */
-export const PLACEHOLDER_TITLE = "未命名文章";
+/** 占位标题：空、当前占位名或旧文档里的「未命名文章」都算未命名，可被正文首句覆盖 */
+export const PLACEHOLDER_TITLE = "未命名草稿";
+
+/** 改名前的占位标题：旧草稿的文件名和标题里还是它 */
+export const LEGACY_PLACEHOLDER_TITLE = "未命名文章";
 
 /** X 模式本地备忘名默认截断长度（帖文首句） */
 export const X_TITLE_MAX = 40;
@@ -29,7 +32,16 @@ export function firstLineTitle(body, max = X_TITLE_MAX) {
  */
 export function isPlaceholderTitle(title) {
   const t = String(title || "").trim();
-  return !t || t === PLACEHOLDER_TITLE;
+  return !t || t === PLACEHOLDER_TITLE || t === LEGACY_PLACEHOLDER_TITLE;
+}
+
+/**
+ * 草稿标题的显示写法：空或占位（含旧文档里的「未命名文章」）统一显示为当前占位名。
+ * @param {unknown} title
+ * @returns {string}
+ */
+export function draftDisplayTitle(title) {
+  return isPlaceholderTitle(title) ? PLACEHOLDER_TITLE : String(title);
 }
 
 /**
@@ -68,7 +80,7 @@ export function draftProjectOf(docOrPath) {
 }
 
 /**
- * 按本地草稿子文件夹分组。未分组在前，项目名中文排序。
+ * 按本地草稿的子文件夹分组。未分组在前，项目名中文排序。
  * 会并入 emptyProjects 中尚无文档的空文件夹。
  * @param {Array<{ path?: string, updated?: string }>} docs
  * @param {string[]} [emptyProjects]
@@ -105,8 +117,8 @@ export function draftDocButtonHtml(d, selectedId) {
     ? new Date(d.updated).toLocaleDateString("zh-CN")
     : "";
   const words = (d.body || "").length;
-  const meta = updated ? `${updated} · ${words} 字` : `${words} 字`;
-  return `<button type="button" class="doc ${selectedId === d.id ? "selected" : ""}" draggable="true" data-id="${esc(d.id)}"><span>${esc(d.title || PLACEHOLDER_TITLE)}</span><small>${esc(meta)}</small></button>`;
+  const meta = updated ? `${updated} · ${fmtCount(words)} 字` : `${fmtCount(words)} 字`;
+  return `<button type="button" class="doc ${selectedId === d.id ? "selected" : ""}" draggable="true" data-id="${esc(d.id)}"><span>${esc(draftDisplayTitle(d.title))}</span><small>${esc(meta)}</small></button>`;
 }
 
 /**

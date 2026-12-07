@@ -1,4 +1,5 @@
-import { esc } from "./dom.js";
+import { esc, fmtCount } from "./dom.js";
+import { I } from "../icons.js";
 import providersCatalog from "../assets/agents/providers-catalog.json";
 
 /** CLI 卡片（设置页常驻；不含已下线的 cursor/zcode） */
@@ -242,7 +243,7 @@ export function agentHttpPanelHtml(st, p, info = null) {
     <label class="settings-field"><span class="settings-field-label">API Key${masked ? `（已存 ${esc(masked)}）` : ""}</span><input class="agent-model-input" type="password" data-agent-http-key="${p.id}" ${masked ? `value="${esc(masked)}" data-key-saved="1" data-key-mask="${esc(masked)}"` : ""} placeholder="${masked ? "已保存，留空不改动" : "粘贴 API Key"}" autocomplete="off"></label>
     <div class="agent-card-actions"><button type="button" class="primary" data-agent-http-save="${p.id}">保存</button><button type="button" class="ghost" data-agent-test-default="${p.id}" ${hasKey ? "" : "disabled"}>测试连通</button><button type="button" class="ghost agent-danger" data-agent-remove="${p.id}">移除供应商</button></div>
     <span class="agent-model-row-status" data-model-status="__http__" role="status"></span>
-    <p class="settings-hint" role="status">${esc(info?.source || (catalogModels.length ? `预置模型 ${catalogModels.length} 个` : "尚未读取模型目录"))}${info?.checkedAt ? ` · ${new Date(info.checkedAt).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})}` : ""}</p>
+    <p class="settings-hint" role="status">${esc(info?.source || (catalogModels.length ? `预置模型 ${fmtCount(catalogModels.length)} 个` : "尚未读取模型目录"))}${info?.checkedAt ? ` · ${new Date(info.checkedAt).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})}` : ""}</p>
     ${info?.error || info?.notice ? `<p class="settings-hint">${esc(info.error || info.notice)}</p>` : ""}
     <div class="agent-model-add">
       <select class="agent-model-select" data-agent-preset="${p.id}" aria-label="常用模型">
@@ -307,3 +308,4 @@ export function agentModelsPanelHtml(st, p, info) {
     <ul class="agent-model-list">${rows}</ul>
   </div>`;
 }
+

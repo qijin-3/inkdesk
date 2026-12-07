@@ -180,3 +180,50 @@ export function askConfirm(title, message) {
     };
   });
 }
+
+/**
+ * 发布确认：确认发布日期，告知会不会同步到分组文件夹。桌面端与网页端共用。
+ * @param {{ title: string, date: string, syncGroup?: string|null }} opts
+ * @returns {Promise<{ date: string }|null>} 取消返回 null
+ */
+export function askPublish({ title, date, syncGroup = null }) {
+  return new Promise((resolve) => {
+    $("#publish-modal")?.remove();
+    const name = String(title || "");
+    const head = name
+      ? `发布「${esc(name.length > 40 ? name.slice(0, 40) + "…" : name)}」？`
+      : "发布这篇文章？";
+    const m = document.createElement("div");
+    m.id = "publish-modal";
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog publish-dialog"><h2>${head}</h2><p>发布后文章变为已发布，可随时移回草稿。</p><label class="publish-date-field">发布日期<input id="publish-date" type="date" value="${esc(date)}"></label>${syncGroup ? `<p class="publish-sync-note">发布后同步到分组「${esc(syncGroup)}」的文件夹</p>` : ""}<div class="row"><button type="button" id="publish-cancel">取消</button><button type="button" class="primary" id="publish-ok">发布</button></div></div>`;
+    document.body.append(m);
+    const input = $("#publish-date");
+    const ok = $("#publish-ok");
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#publish-cancel").onclick = () => done(null);
+    m.addEventListener("click", (e) => {
+      if (e.target === m) done(null);
+    });
+    ok.onclick = () => input.value && done({ date: input.value });
+    // 日期被清空时不能发布
+    const sync = () => {
+      ok.disabled = !input.value;
+    };
+    input.addEventListener("input", sync);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        ok.onclick();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    sync();
+  });
+}

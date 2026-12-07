@@ -58,6 +58,7 @@ const API_CHANNELS = [
   "draft-project-create",
   "draft-project-delete",
   "draft-move",
+  "draft-schedule",
   "materials-list",
   "materials-read",
   "materials-delete",
@@ -290,6 +291,8 @@ async function invoke(core, name, data) {
       return core.deleteDraftProject(data);
     case "draft-move":
       return core.moveDraft(data);
+    case "draft-schedule":
+      return core.scheduleDraft(data);
     case "materials-list":
       return core.listMaterials(data);
     case "materials-read":

@@ -1,4 +1,4 @@
-import { esc, assetUrl } from "./dom.js";
+import { esc, assetUrl, fmtCount, toastError } from "./dom.js";
 import { sameAccount } from "./accounts.js";
 import { I } from "../icons.js";
 
@@ -94,8 +94,8 @@ export function galleryCardHTML(item, index) {
   const src = assetUrl(item.src);
   const from = item.articles[0] || "";
   const more =
-    item.articles.length > 1 ? ` 等 ${item.articles.length} 篇` : "";
-  return `<article class="gallery-card"><img class="gallery-img" src="${esc(src)}" alt="${esc(item.name)}" title="${esc(item.name)}" loading="lazy"><div class="gallery-overlay"><button type="button" class="gallery-copy" data-gallery-copy="${index}" title="复制图片" aria-label="复制图片">${I.copy({ size: 16 })}</button><span class="gallery-from">来自《${esc(from)}》${esc(more)}</span></div></article>`;
+    item.articles.length > 1 ? ` 等 ${fmtCount(item.articles.length)} 篇` : "";
+  return `<article class="gallery-card"><img class="gallery-img" src="${esc(src)}" alt="${esc(item.name)}" title="${esc(item.name)}" loading="lazy"><div class="gallery-overlay"><button type="button" class="gallery-copy" data-gallery-copy="${index}" title="复制配图" aria-label="复制配图">${I.copy({ size: 16 })}</button><span class="gallery-from">来自《${esc(from)}》${esc(more)}</span></div></article>`;
 }
 
 /**
@@ -104,6 +104,38 @@ export function galleryCardHTML(item, index) {
  */
 export function galleryGridHTML(items) {
   if (!items.length)
-    return '<div class="empty-state"><img src="assets/empty-materials.png" alt="" class="empty-state-img" /><p class="empty-state-text">还没有嵌入图片</p></div>';
+    return '<div class="empty-state"><img src="assets/empty-materials.png" alt="" class="empty-state-img" /><p class="empty-state-text">文章里还没有配图</p></div>';
   return items.map((it, i) => galleryCardHTML(it, i)).join("");
+}
+
+/**
+ * 给网格里的复制按钮绑事件：把图片数据和 Markdown 引用放进剪贴板。
+ * @param {HTMLElement} root 网格容器
+ * @param {Array<{ src: string }>} items 与 data-gallery-copy 的序号对应
+ * @param {{ api: (name: string, data?: object) => Promise<unknown>, toast: (text: string) => void, assetUrl: (src: string) => string }} deps
+ */
+export function bindGalleryCopy(root, items, deps) {
+  const { api, toast, assetUrl } = deps;
+  root.querySelectorAll("[data-gallery-copy]").forEach((b) => {
+    b.onclick = async () => {
+      const item = items[+b.dataset.galleryCopy];
+      if (!item) return;
+      b.disabled = true;
+      try {
+        const blob = await (await fetch(assetUrl(item.src))).blob();
+        await api("copy", {
+          text: `![图片](${item.src})`,
+          image: {
+            bytes: new Uint8Array(await blob.arrayBuffer()),
+            type: blob.type || "image/png",
+          },
+        });
+        toast("已复制配图");
+      } catch (e) {
+        toastError(e, "复制失败");
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
+    };
+  });
 }

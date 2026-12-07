@@ -73,8 +73,8 @@
 #toast {
   position: fixed;
   left: 50%;
-  top: 18px;
-  bottom: auto;
+  top: auto;
+  bottom: 28px;
   transform: translateX(-50%);
   z-index: 300;
   background: #111111;
@@ -84,12 +84,35 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s;
-  max-width: 75%;
+  max-width: min(560px, 86vw);
   font-size: 12px;
   box-shadow: 0 8px 24px #00000022;
 }
+/* 写作页左下角有状态标签。提示条最宽 560px，1600px 以下的窗口里满宽时会贴到标签，
+   所以不到 1600px 时上移到标签之上 */
+@media (max-width: 1599px) {
+  #toast {
+    bottom: 84px;
+  }
+}
 #toast.show {
   opacity: 1;
+}
+/* 带操作按钮的提示（如同步失败的「重试」）：可点击，不自动消失 */
+#toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+#toast.show.has-action {
+  pointer-events: auto;
+}
+#toast.has-action button {
+  padding: 5px 10px;
+  font-size: 12px;
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #111111;
 }
 .article-outline {
   position: relative;

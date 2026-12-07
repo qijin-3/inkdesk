@@ -24,5 +24,21 @@ const {_electron:electron}=require('@playwright/test'),assert=require('node:asse
  await w.locator('[data-open-agent="claude"]').click();
  await w.locator('#agent-set-default').click();
  const stored=JSON.parse(fs.readFileSync(path.join(dir,'workspace.json'),'utf8'));assert.equal(stored.provider,'claude');assert.equal(stored.model,'');
+ // 模型选择菜单（写作页）：只列出已连接的 Agent；选一个模型后触发器文字跟着变，并写进 workspace.json
+ await w.locator('#new').click();
+ await w.locator('#toggle-assistant').click();
+ await w.locator('#model-picker-trigger').waitFor();
+ assert.equal(await w.locator('#model-picker-trigger .model-picker-label').textContent(),'默认');
+ await w.locator('#model-picker-trigger').click();
+ await w.locator('#model-picker-menu:not([hidden])').waitFor();
+ assert.deepEqual(await w.locator('#model-picker-menu .model-picker-agent-name').allTextContents(),['ChatGPT','Claude Code','OpenCode']);
+ // 当前 Agent 的子菜单自动展开；换一个 Agent 靠悬停（悬停已经展开，再点一下反而会收起）
+ await w.locator('#model-picker-menu .model-picker-agent[data-agent="claude"] .model-picker-submenu:not([hidden])').waitFor();
+ await w.locator('#model-picker-menu .model-picker-agent[data-agent="codex"] .model-picker-agent-btn').hover();
+ await w.locator('#model-picker-menu .model-picker-option[data-provider="codex"][data-model="gpt-current"]').click();
+ await w.locator('#model-picker-trigger[aria-label="选择模型：gpt-current"]').waitFor();
+ const picked=JSON.parse(fs.readFileSync(path.join(dir,'workspace.json'),'utf8'));assert.equal(picked.provider,'codex');assert.equal(picked.model,'gpt-current');
+ assert.equal(await w.locator('#model-picker-menu').isHidden(),true);
+ console.log('PASS model picker: lists connected agents, pick updates trigger and workspace.json');
  await w.screenshot({path:'/tmp/aside-agents.png',fullPage:true});console.log('PASS Agent names, four real logos, refresh/add/select and provider isolation');
  }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});

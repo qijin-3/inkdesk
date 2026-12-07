@@ -40,7 +40,7 @@ test("finalize confirmation reads draft without ReferenceError: fs", (t) => {
   core.reload();
   const step = Materials.finalize(core, "a1");
   assert.equal(step.needsConfirmation, true);
-  assert.match(step.message, /已发布/);
+  assert.equal(step.title, "定稿稿");
   assert.match(step.contentSnapshot, /正文/);
   const done = Materials.finalize(core, {
     id: "a1",

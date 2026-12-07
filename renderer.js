@@ -1,10 +1,12 @@
 import { mountAgentUsage } from "./agent-usage-ui.js";
 import { toolBlockHtml, activityLine } from "./ui/tool-block.js";
 import { $,
+  userReason,
+  fmtCount,
+  toastError,
   $$,
   api,
   esc,
-  formatBytes,
   toast,
   hideToast,
   isWeb,
@@ -21,13 +23,28 @@ import Image from "@tiptap/extension-image";
 import { TableKit } from "@tiptap/extension-table";
 import { gfm } from "turndown-plugin-gfm";
 import TurndownService from "turndown";
-import { calendar, validDate, publishSummary } from "./calendar.cjs";
+import { localDate, monthDay, monthEvents, overviewModel } from "./calendar.cjs";
+import { heatmapHtml } from "./ui/heatmap.js";
+import { topicsShellHtml, topicCardsHtml } from "./ui/topics-view.js";
+import { dashboardModel } from "./ui/dashboard-view.js";
+import { modelPickerHtml, mountModelPicker } from "./ui/model-picker.js";
+import {
+  accountDetailHtml,
+  accountDetailShellHtml,
+  accountModelHtml,
+} from "./ui/account-detail-view.js";
+import { openBackupSync } from "./ui/backup-sync.js";
+import { calendarEmptyHtml } from "./ui/calendar-view.js";
+import { settingsHtml } from "./ui/settings-view.js";
+import { mountCalendar } from "./ui/calendar.js";
+import { mountOverview } from "./ui/overview.js";
 import {
   promptText,
   askText,
   askConfirm,
   askCreateAccount,
   askAccountMode,
+  askPublish,
 } from "./ui/dialog.js";
 import { showContextMenu } from "./ui/popover.js";
 import {
@@ -42,8 +59,10 @@ import {
 import {
   draftsSidebarHtml,
   draftProjectOf,
+  draftDisplayTitle,
   firstLineTitle,
   fillTitleFromBody,
+  isPlaceholderTitle,
   PLACEHOLDER_TITLE,
   X_TITLE_MAX,
 } from "./ui/draft-projects.js";
@@ -55,11 +74,9 @@ import {
   accountLabelOf,
   accountAvatarHtml,
   accountModeOf,
-  accountModeLabel,
   normalizeAccountMode,
 } from "./ui/accounts.js";
 import { formatJsonPreview, inferMaterialKind, uint8ToBase64 } from "./ui/materials-meta.js";
-import { formatDelta } from "./ui/metrics.js";
 import { resolveBackupPlan } from "./services/backup-plan.js";
 import {
   blockPlainText,
@@ -68,26 +85,31 @@ import {
   safeHTML,
   sanitizeHtmlPreview,
 } from "./ui/html.js";
-import { publishHTMLInner } from "./ui/publish.js";
+import { publishHTMLInner, pushedDraftMessage } from "./ui/publish.js";
 import { showUnmatchedMatcher } from "./ui/import-match.js";
 import {
   materialPreviewCardHTML,
   materialDrawerBodyHTML,
+  libraryHtml,
+  libraryNoticeHtml,
+  setSegCount,
+  drawLibraryFiles,
+  fileMenuItems,
+  bindLibraryHeader,
+  bindLibraryUpload,
 } from "./ui/materials-view.js";
-import { galleryImages, galleryGridHTML } from "./ui/gallery.js";
+import { galleryImages, galleryGridHTML, bindGalleryCopy } from "./ui/gallery.js";
 import { conversation } from "./ui/conversation.js";
 import {
   AGENT_PROVIDERS,
   settingsSection,
   settingsPanel,
-  settingsField,
   agentLogoSvg,
   agentInstalled,
   ensureAgentsEnabledStore,
   agentEnabled,
   installedAgentProviders,
   selectableAgentProviders,
-  railProviderId,
   railModelLabel,
   ensureAgentModelsStore,
   getAgentModelList,
@@ -140,6 +162,12 @@ let publishedSelection = new Set();
 let materialsFilter = "all";
 /** 画廊按来源文章筛选的标题（空 = 全部） */
 let galleryFilter = "";
+/** 素材库当前栏：图片（文章配图）或文件（上传的参考文件） */
+let materialsTab = "images";
+/** 素材栏的文件数；还没读过列表时为 null */
+let materialsCount = null;
+/** 每次 renderMaterials 加一，用来丢弃过期的读取结果 */
+let materialsSeq = 0;
 /** 文档保存协议：防抖 timer 与冲突标志由 store 拥有 */
 const docStore = createDocStore({
   getState: () => state,
@@ -231,6 +259,16 @@ let state,
   agentMode = "chat";
 /** 侧栏草稿项目文件夹（含空目录），按当前账号缓存 */
 let draftProjects = [];
+/** 日历页进行中的排期 / 发布 */
+let calBusy = null;
+/** 日历视图状态：看的年月、范围（当前账号 / 全部账号）、选中的日期、键盘焦点恢复 */
+let calYear = 0,
+  calMonth = 0,
+  calScope = "account",
+  calSelected = null,
+  calFocus = "";
+/** 已发布预览从哪一页打开，返回时回到那一页 */
+let publishedBack = "dashboard";
 /** 侧栏已收起的项目名 */
 let collapsedProjects = new Set();
 /** 流式输出：当前累积文本与订阅卸载函数 */
@@ -423,9 +461,18 @@ function ensureXDocTitle() {
   if (!fillTitleFromBody(current, X_TITLE_MAX)) return false;
   const input = $("#title");
   if (input) input.value = current.title;
+  fitTitle();
   const lead = $("#main .dashboard-tagline");
-  if (lead) lead.textContent = current.title || PLACEHOLDER_TITLE;
+  if (lead) lead.textContent = draftDisplayTitle(current.title);
   return true;
+}
+
+/** 标题文本域随内容增高，不出滚动条。 */
+function fitTitle() {
+  const el = $("#title");
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = el.scrollHeight + "px";
 }
 
 async function persist() {
@@ -469,7 +516,7 @@ function showSaveConflictDialog(msg) {
       await applyAccountState(result);
       toast("已从磁盘重新加载");
     } catch (err) {
-      toast(err.message);
+      toastError(err, "刷新失败");
     }
   };
 }
@@ -544,7 +591,7 @@ function render() {
             `<button type="button" class="account-avatar-btn ${sameAccount(account, a.id) ? "active" : ""}" data-account="${esc(a.id)}" title="${esc(a.label)}" aria-label="${esc(a.label)}">${accountAvatarHtml(a)}</button>`,
         )
         .join("") || `<p class="account-empty">请在设置中添加账号</p>`
-    }</div><nav><button data-page="dashboard" class="${page === "dashboard" || page === "published-preview" ? "chosen" : ""}">${I.dashboard()} <span>仪表盘</span></button><button data-page="topics" class="${page === "topics" ? "chosen" : ""}">${I.lightbulb()} <span>灵感库</span></button><button data-page="materials" class="${page === "materials" ? "chosen" : ""}">${I.library()} <span>素材库</span></button><button data-page="gallery" class="${page === "gallery" ? "chosen" : ""}">${I.gallery()} <span>画廊</span></button><button data-page="settings" class="${page === "settings" || page === "account" ? "chosen" : ""}">${I.settings()} <span>设置</span></button></nav><div class="list-head">我的草稿 <span class="list-head-actions"><button type="button" id="new-folder" title="新建文件夹" aria-label="新建文件夹">${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="新建文章" aria-label="新建文章">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(
+    }</div><nav><button data-page="overview" class="${page === "overview" || (page === "published-preview" && publishedBack === "overview") ? "chosen" : ""}">${I.overview()} <span>总览</span></button><button data-page="dashboard" class="${page === "dashboard" || (page === "published-preview" && publishedBack === "dashboard") ? "chosen" : ""}">${I.dashboard()} <span>仪表盘</span></button><button data-page="calendar" class="${page === "calendar" || (page === "published-preview" && publishedBack === "calendar") ? "chosen" : ""}">${I.calendar()} <span>日历</span></button><button data-page="topics" class="${page === "topics" ? "chosen" : ""}">${I.lightbulb()} <span>灵感库</span></button><button data-page="materials" class="${page === "materials" ? "chosen" : ""}">${I.library()} <span>素材库</span></button><button data-page="settings" class="${page === "settings" || page === "account" ? "chosen" : ""}">${I.settings()} <span>设置</span></button></nav><div class="list-head">我的草稿 <span class="list-head-actions"><button type="button" id="new-folder" title="新建文件夹" aria-label="新建文件夹">${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="新建文章" aria-label="新建文章">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(
       state.documents.filter(
         (d) =>
           sameAccount(d.account, account) &&
@@ -571,10 +618,11 @@ function render() {
   clearAsterRail();
   if (page === "write") renderWrite();
   else if (page === "dashboard") renderDashboard();
+  else if (page === "calendar") renderCalendarPage();
+  else if (page === "overview") renderOverviewPage();
   else if (page === "published-preview") renderPublishedPreview();
   else if (page === "topics") renderTopics();
   else if (page === "materials") renderMaterials();
-  else if (page === "gallery") renderGallery();
   else if (page === "account") renderAccountDetail();
   else if (page === "agent") renderAgentDetail();
   else renderSettings();
@@ -593,6 +641,7 @@ function render() {
         sync();
         persist();
         page = b.dataset.page;
+        if (page === "calendar") resetCalendarView("account");
         render();
       }),
   );
@@ -604,14 +653,7 @@ function render() {
         !(await saveProfileEditor())
       )
         return;
-      sync();
-      persist();
-      account = b.dataset.account;
-      publishedSelection = new Set();
-      current = state.documents.find((d) => sameAccount(d.account, account));
-      pending = null;
-      loadCollapsedProjects();
-      await refreshDraftProjects();
+      await switchAccount(b.dataset.account);
       render();
     };
     b.oncontextmenu = (e) => {
@@ -642,12 +684,7 @@ function render() {
           !(await saveProfileEditor())
         )
           return;
-        sync();
-        persist();
-        current = state.documents.find((d) => d.id === b.dataset.id);
-        page = "write";
-        pending = null;
-        render();
+        await openDraft(b.dataset.id);
       }),
   );
   $("#new").onclick = newDoc;
@@ -838,7 +875,7 @@ async function createDraftFolder() {
     render();
     toast("已创建文件夹");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "创建失败");
   }
 }
 
@@ -858,7 +895,7 @@ async function deleteDraftFolder(name) {
   const ok = count
     ? await askConfirm(
         "删除文件夹",
-        `「${name}」内有 ${count} 篇草稿。删除文件夹将同时清除其中全部文件，且不可恢复。确定继续？`,
+        `「${name}」内有 ${fmtCount(count)} 篇草稿。删除文件夹将同时清除其中全部文件，且不可恢复。确定继续？`,
       )
     : await askConfirm("删除文件夹", `确定删除空文件夹「${name}」？`);
   if (!ok) return;
@@ -880,9 +917,9 @@ async function deleteDraftFolder(name) {
     dirty = false;
     pending = null;
     render();
-    toast(count ? `已删除文件夹及 ${count} 篇草稿` : "已删除文件夹");
+    toast(count ? `已删除文件夹及 ${fmtCount(count)} 篇草稿` : "已删除文件夹");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "删除失败");
   }
 }
 
@@ -912,7 +949,7 @@ async function moveDraftToProject(id, project) {
     render();
     toast(next ? `已移到「${next}」` : "已移到根目录");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "移动失败");
   }
 }
 
@@ -1044,7 +1081,7 @@ async function deleteDraft(id) {
     render();
     toast("草稿已删除");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "删除失败");
   }
 }
 
@@ -1241,7 +1278,7 @@ async function openVersionHistoryMenu() {
   try {
     current.snapshots = await api("versions", current.id);
   } catch (e) {
-    return toast(e.message);
+    return toastError(e, "读取版本历史失败");
   }
   const anchor = $("#save-split");
   if (!anchor) return;
@@ -1309,40 +1346,74 @@ async function openVersionHistoryMenu() {
   }, 0);
 }
 
+/** 绑定页眉「发布」按钮（写作页与预览页共用）。 */
+function bindPublishButton() {
+  $("#finalize")?.addEventListener("click", () => publishDraft(current?.id));
+}
+
 /**
- * 绑定全局右侧栏「已发布」按钮（定稿归档）。
+ * 发布草稿：自绘对话框确认日期 → 两步归档 → 按同步结果提示。桌面端与网页端共用。
+ * @param {string} id
+ * @param {((result: object) => void)|null} [onDone] 发布后的跳转；缺省回仪表盘
  */
-function bindFinalize() {
-  const btn = $("#finalize");
-  if (!btn) return;
-  btn.onclick = async () => {
-    if (!current) return toast("请先打开一篇草稿");
-    if (busy) return toast("请等待 AI 完成后再发布");
-    sync();
-    ensureXDocTitle();
-    if (!(await persist())) return;
-    try {
-      let result = await api("finalize", current.id);
-      if (isWeb() && result?.needsConfirmation) {
-        const ok = confirm(result.message + "\n\n" + result.detail);
-        if (!ok) return;
-        result = await api("finalize", {
-          id: current.id,
-          confirmed: true,
-          contentSnapshot: result.contentSnapshot,
-        });
-      }
-      if (!result || result.needsConfirmation) return;
-      Object.assign(state, result);
-      current = state.documents.find((d) => sameAccount(d.account, account));
-      pending = null;
-      page = "dashboard";
-      render();
-      toast("已发布并移入本账号 Archive，版本与对话已保留");
-    } catch (e) {
-      toast(e.message);
-    }
-  };
+async function publishDraft(id, onDone = null) {
+  const doc = state.documents.find((d) => d.id === id);
+  if (!doc) return toast("请先打开一篇草稿");
+  if (busy) return toast("请等待 AI 完成后再发布");
+  sync();
+  ensureXDocTitle();
+  if (!(await persist())) return;
+  try {
+    const step = await api("finalize", id);
+    if (!step?.needsConfirmation) return;
+    const picked = await askPublish({
+      title: step.title,
+      date: step.defaultDate,
+      syncGroup: step.syncGroup,
+    });
+    if (!picked) return;
+    calBusy = { id, kind: "publish" };
+    if (page === "calendar") render();
+    const result = await api("finalize", {
+      id,
+      confirmed: true,
+      contentSnapshot: step.contentSnapshot,
+      publishAt: picked.date,
+    });
+    calBusy = null;
+    if (!onDone) page = "dashboard";
+    await applyAccountState(result);
+    if (!result.sync) toast("已发布");
+    else if (result.sync.ok)
+      toast(`已发布，并已同步到「${result.sync.group}」`);
+    else
+      toastError(result.sync.error, "已发布，但同步失败", {
+        action: { label: "重试", run: () => retrySync(result.sync) },
+      });
+    if (onDone) onDone(result);
+  } catch (e) {
+    calBusy = null;
+    if (page === "calendar") render();
+    toastError(e, "发布失败");
+  }
+}
+
+/**
+ * 发布后同步失败的重试：只重新复制，不动归档。
+ * @param {{ group: string, path: string }} sync
+ */
+async function retrySync(sync) {
+  try {
+    await api("published-backup", {
+      rel: sync.path,
+      destDir: state.groups?.[sync.group]?.backupPath,
+    });
+    toast(`已同步到「${sync.group}」`);
+  } catch (e) {
+    toastError(e, "已发布，但同步失败", {
+      action: { label: "重试", run: () => retrySync(sync) },
+    });
+  }
 }
 
 /**
@@ -1580,7 +1651,7 @@ function bindArticleMaterialsPanel() {
                 doc,
               });
             } catch (e) {
-              toast(e.message);
+              toastError(e, "打开失败");
             }
           }),
       );
@@ -1599,7 +1670,7 @@ function bindArticleMaterialsPanel() {
                   toast("素材已删除");
                   draw();
                 } catch (err) {
-                  toast(err.message);
+                  toastError(err, "删除失败");
                 }
               },
             },
@@ -1607,7 +1678,7 @@ function bindArticleMaterialsPanel() {
         };
       });
     } catch (e) {
-      toast(e.message);
+      toastError(e, "删除失败");
     }
   };
 
@@ -1623,7 +1694,7 @@ function bindArticleMaterialsPanel() {
       await draw();
       toast("已导入 " + files.length + " 个文件");
     } catch (e) {
-      toast(e.message);
+      toastError(e, "导入失败");
     } finally {
       if (uploadBtn?.isConnected) uploadBtn.disabled = false;
       panel?.classList.remove("is-uploading");
@@ -1637,7 +1708,7 @@ function bindArticleMaterialsPanel() {
       await uploadProjectFiles(doc.id);
       await draw();
     } catch (e) {
-      toast(e.message);
+      toastError(e, "上传失败");
     } finally {
       if (uploadBtn.isConnected) uploadBtn.disabled = false;
     }
@@ -1716,9 +1787,9 @@ function renderPreviewInner() {
   removeArticleOutline();
   if (previewPane !== "social") previewPane = "wechat";
   $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(current.title || "未命名文章")}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">退出预览</button><button id="finalize" class="primary">已发布</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${new Date().toLocaleDateString("zh-CN")} <span id="wordcount">${current.body.length} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(current.title || "未命名文章")}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
+    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">退出预览</button><button id="finalize" class="primary">发布</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${new Date().toLocaleDateString("zh-CN")} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(draftDisplayTitle(current.title))}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
   bindArticleHeader();
-  bindFinalize();
+  bindPublishButton();
   enhanceWechatPreview();
   $$("[data-preview-pane]").forEach((btn) => {
     btn.onclick = () => setPreviewPane(btn.dataset.previewPane);
@@ -1754,10 +1825,10 @@ function renderPublishedPreviewInner() {
   const html = publishedSourceHTML(doc.body);
   if (isXAccount()) {
     $("#main").innerHTML =
-      `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${(doc.body || "").length} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">返回</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></section></div>`;
+      `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc.body || "").length)} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">返回</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></section></div>`;
     $("#layout").onclick = () => {
       publishedPreview = null;
-      page = "dashboard";
+      page = publishedBack;
       render();
     };
     $("#published-to-draft").onclick = () =>
@@ -1769,10 +1840,10 @@ function renderPublishedPreviewInner() {
   }
   if (previewPane !== "social") previewPane = "wechat";
   $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${(doc.body || "").length} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">退出预览</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
+    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc.body || "").length)} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">退出预览</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
   $("#layout").onclick = () => {
     publishedPreview = null;
-    page = "dashboard";
+    page = publishedBack;
     render();
   };
   $("#published-to-draft").onclick = () =>
@@ -1827,7 +1898,7 @@ function renderWriteInner() {
     ? `<label class="publish-at-field"><span>发布时间</span><input type="date" id="publish-at" value="${esc(current.publishAt || "")}" title="计划或实际发布日，写入 YAML「发布时间」"></label>`
     : `${new Date().toLocaleDateString("zh-CN")}`;
   $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(current.title || PLACEHOLDER_TITLE)}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">已发布</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${bylineMeta} <span id="wordcount">${current.body.length} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="加粗">${I.bold()}</button><button data-fmt="italic" title="斜体">${I.italic()}</button><button data-fmt="heading1" title="一级标题">${I.h1()}</button><button data-fmt="heading" title="二级标题">${I.h2()}</button><button data-fmt="bulletList" title="列表">${I.list()}</button><button data-fmt="blockquote" title="引用">${I.quote()}</button><button id="image" title="插入图片">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="文章分组" title="分组影响本地同步默认路径">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="审阅" aria-haspopup="true" aria-expanded="false">${I.eye()} 审阅</button><div class="selection-bar" hidden><span id="selection-label">选中正文，让 AI 帮你推敲</span><button id="tag-selection">${I.tags()} 引用选段</button></div></div><button id="focus" title="专注">${I.focus()} 专注</button><button id="article-materials" title="本文素材">${I.library()} 素材</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">审阅中</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">全部接受</button><button type="button" data-inline="reject-all">全部拒绝</button><button type="button" data-inline="finish" class="primary">完成</button></div></div><article class="paper"><input id="title" placeholder="${esc(titlePlaceholder)}" value="${esc(current.title)}"><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>添加到 AI 对话</span></button></div></div>`;
+    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">发布</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="加粗">${I.bold()}</button><button data-fmt="italic" title="斜体">${I.italic()}</button><button data-fmt="heading1" title="一级标题">${I.h1()}</button><button data-fmt="heading" title="二级标题">${I.h2()}</button><button data-fmt="bulletList" title="列表">${I.list()}</button><button data-fmt="blockquote" title="引用">${I.quote()}</button><button id="image" title="插入图片">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="文章分组" title="分组影响本地同步默认路径">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="审阅" aria-haspopup="true" aria-expanded="false">${I.eye()} 审阅</button><div class="selection-bar" hidden><span id="selection-label">选中正文，让 AI 帮你推敲</span><button id="tag-selection">${I.tags()} 引用选段</button></div></div><button id="focus" title="专注">${I.focus()} 专注</button><button id="article-materials" title="本文素材">${I.library()} 素材</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">审阅中</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">全部接受</button><button type="button" data-inline="reject-all">全部拒绝</button><button type="button" data-inline="finish" class="primary">完成</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc(titlePlaceholder)}" aria-label="标题" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>添加到 AI 对话</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
   syncAsterFace();
   const onSelectionScroll = () => {
@@ -1841,7 +1912,7 @@ function renderWriteInner() {
       : safeHTML(current.body),
     onUpdate() {
       sync();
-      $("#wordcount").textContent = current.body.length + " 字";
+      $("#wordcount").textContent = fmtCount(current.body.length) + " 字";
       changed();
     },
     onDestroy() {
@@ -1866,7 +1937,7 @@ function renderWriteInner() {
       const label = $("#selection-label");
       if (label)
         label.textContent = selectedText
-          ? "已选中 " + selectedText.length + " 字"
+          ? "已选中 " + fmtCount(selectedText.length) + " 字"
           : "选中正文，让 AI 帮你推敲";
       if (!selectionDragging) placeSelectionFloat(e);
       else hideSelectionFloat();
@@ -1916,7 +1987,7 @@ function renderWriteInner() {
               await persist();
             }
           } catch (e) {
-            toast(e.message);
+            toastError(e, "插入图片失败");
           }
         });
         return true;
@@ -1930,6 +2001,7 @@ function renderWriteInner() {
   hideSelectionFloat();
   window.addEventListener("scroll", onSelectionScroll, true);
   window.addEventListener("resize", onSelectionScroll);
+  window.addEventListener("resize", fitTitle);
   $("#article-materials").onclick = () => {
     if (assistantOpen && railMode === "materials") {
       assistantOpen = false;
@@ -1938,10 +2010,19 @@ function renderWriteInner() {
     }
     openArticleMaterials();
   };
+  $("#title").value = current.title;
   $("#title").oninput = (e) => {
     current.title = e.target.value;
+    fitTitle();
     changed();
   };
+  $("#title").onkeydown = (e) => {
+    // 标题不换行：回车直接进入正文
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    editor.commands.focus("start");
+  };
+  fitTitle();
   {
     const pub = $("#publish-at");
     if (pub) {
@@ -1976,7 +2057,7 @@ function renderWriteInner() {
         }
         toast(`已创建并选用「${name}」`);
       } catch (err) {
-        toast(err.message || "创建失败");
+        toastError(err, "创建失败");
       }
       return;
     }
@@ -2025,7 +2106,7 @@ function renderWriteInner() {
         }
       }
     } catch (e) {
-      toast(e.message);
+      toastError(e, "插入图片失败");
     }
   };
   $("#focus").onclick = () => {
@@ -2054,7 +2135,7 @@ function renderWriteInner() {
     renderAssistantRail();
   };
   bindArticleHeader();
-  bindFinalize();
+  bindPublishButton();
   $$("[data-task]").forEach((b) => {
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => {
@@ -2386,7 +2467,7 @@ function bindInlineReviewBar() {
   if (finishBtn)
     finishBtn.onclick = () => {
       const undecided = reviewChanges().filter((h) => h.status === "pending");
-      if (undecided.length && !confirm(`还有 ${undecided.length} 条未决定，将按拒绝处理并完成。继续？`))
+      if (undecided.length && !confirm(`还有 ${fmtCount(undecided.length)} 条未决定，将按拒绝处理并完成。继续？`))
         return;
       undecided.forEach((h) => (h.status = "rejected"));
       const next = composeHunks(pending.hunks);
@@ -2690,7 +2771,7 @@ function renderPanel() {
   let content = "";
   let docChip = "";
   if (tab === "chat") {
-    docChip = `<div class="conversation-doc-chip" title="${esc(current?.id || "")}"><span class="conversation-doc-chip-icon">${I.file({ size: 14 })}</span><span class="conversation-doc-chip-text">${esc(current?.title || "未命名文章")}</span></div>`;
+    docChip = `<div class="conversation-doc-chip" title="${esc(current?.id || "")}"><span class="conversation-doc-chip-icon">${I.file({ size: 14 })}</span><span class="conversation-doc-chip-text">${esc(draftDisplayTitle(current?.title))}</span></div>`;
     content =
       conversation(current)
         .messages.map(
@@ -2704,12 +2785,28 @@ function renderPanel() {
       if (card) content += card;
     }
   }
-  panel.innerHTML = `<div class="panel-scroll">${content}</div><div class="composer-dock">${docChip}<div class="composer agent-composer"><div id="composer-input"></div><div class="composer-tools"><button id="chat-upload" class="icon-btn" title="添加" aria-label="添加" aria-haspopup="menu">${I.plus()}</button>${agentModeHTML()}${modelPickerHTML()}<button id="send" class="primary icon-btn" title="${busy ? "停止生成" : "发送（⌘Enter）"}" aria-label="${busy ? "停止生成" : "发送"}">${busy ? "■" : I.send()}</button></div></div></div>`;
+  panel.innerHTML = `<div class="panel-scroll">${content}</div><div class="composer-dock">${docChip}<div class="composer agent-composer"><div id="composer-input"></div><div class="composer-tools"><button id="chat-upload" class="icon-btn" title="添加" aria-label="添加" aria-haspopup="menu">${I.plus()}</button>${agentModeHTML()}${modelPickerHtml(state)}<button id="send" class="primary icon-btn" title="${busy ? "停止生成" : "发送（⌘Enter）"}" aria-label="${busy ? "停止生成" : "发送"}">${busy ? "■" : I.send()}</button></div></div></div>`;
   bindConversationHead();
   $("#send").onclick = () =>
     busy ? api("cancel") : runTask(agentMode === "edit" ? "rewrite" : "chat");
   bindAgentModeMenu();
-  bindModelPicker();
+  mountModelPicker($("#model-picker"), {
+    state,
+    toast,
+    menus: {
+      dismissActive: dismissActiveComposerMenu,
+      claim: (close) => (activeComposerMenuDismiss = close),
+      release: (close) => {
+        if (activeComposerMenuDismiss === close) activeComposerMenuDismiss = null;
+      },
+    },
+    onPick: async (provider, model) => {
+      state.provider = provider;
+      state.model = model;
+      await persistAgentModels();
+      return railModelLabel(state, provider);
+    },
+  });
   composer = new Composer($("#composer-input"), conversation(current), {
     changed: () => {
       dirty = true;
@@ -2844,7 +2941,7 @@ async function runTask(task) {
       references: [],
     };
   } catch (e) {
-    return toast(e.message);
+    return toastError(e, "读取输入失败");
   }
   const instruction = draft.instruction;
   const anchors = draft.references.filter((r) => r.kind === "selection");
@@ -2975,7 +3072,7 @@ async function runTask(task) {
     }
     await persist();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "发送失败");
     if (!session.composerDraft) {
       session.composerDraft = submittedDraft;
       session.composerRefs = submittedRefs;
@@ -3025,18 +3122,16 @@ async function pushWechatDraft(doc) {
     const result = await api("wechat-draft-push", {
       // 已发布预览曾漏传 account，回退当前选中账号
       account: doc.account || account,
-      title: doc.title || "未命名文章",
+      // 公众号草稿箱里无标题的文章沿用公众号自己的叫法
+      title: isPlaceholderTitle(doc.title) ? "未命名文章" : doc.title,
       html: await publishHTML(doc.body, {
         keepImages: true,
         blockImages: true,
       }),
     });
-    toast(
-      `已推送到草稿箱「${result.title}」` +
-        (result.imageCount ? `（上传 ${result.imageCount} 张图）` : ""),
-    );
+    toast(pushedDraftMessage(result));
   } catch (e) {
-    toast(e.message || "推送失败");
+    toastError(e, "推送失败");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -3115,115 +3210,25 @@ async function runNoteImport() {
     dirty = false;
     page = "dashboard";
     render();
-    toast(`已更新 ${result.updated?.length ?? pairs.length} 篇归档与 YAML`);
+    toast(`已更新 ${fmtCount(result.updated?.length ?? pairs.length)} 篇已发布文章与 YAML`);
   } catch (e) {
-    toast(e.message);
+    toastError(e, "导入失败");
   }
 }
 
 function renderDashboard(...a) { return time("renderDashboard", renderDashboardInner, ...a); }
 function renderDashboardInner() {
-  const rows = state.metrics.filter((r) => sameAccount(r["账号"], account));
-  const deltas = state.metricDeltas?.[account] || null;
   const xMode = isXAccount();
-  const sum = (k) =>
-    rows.some((r) => r[k] !== null)
-      ? rows.reduce((s, r) => s + (r[k] || 0), 0).toLocaleString()
-      : "—";
-  /** 卡片数值旁的增减标记 */
-  const deltaMark = (key) => {
-    const text = formatDelta(deltas?.[key]);
-    if (!text) return "";
-    const cls = Number(deltas[key]) > 0 ? "up" : "down";
-    return `<em class="delta ${cls}">${text}</em>`;
-  };
-  /** 表格单元格增减 */
-  const cellDelta = (path, key) => {
-    const text = formatDelta(deltas?.articles?.[path]?.[key]);
-    if (!text) return "";
-    const cls = Number(deltas.articles[path][key]) > 0 ? "up" : "down";
-    return ` <em class="delta ${cls}">${text}</em>`;
-  };
-  const sortKeys = xMode
-    ? [
-        ["曝光", "按曝光"],
-        ["点赞", "按点赞"],
-        ["回复", "按回复"],
-        ["转发", "按转发"],
-        ["日期", "按日期"],
-      ]
-    : [
-        ["阅读", "按阅读量"],
-        ["收藏", "按收藏"],
-        ["点赞", "按点赞"],
-        ["涨粉", "按涨粉"],
-        ["日期", "按日期"],
-      ];
-  const allowedSort = new Set(sortKeys.map(([k]) => k));
-  if (!allowedSort.has(metricsSort)) metricsSort = xMode ? "曝光" : "阅读";
-  /** 按当前排序字段排列归档文章 */
-  const sorted = [...rows].sort((a, b) => {
-    if (metricsSort === "日期")
-      return String(b["日期"] || "").localeCompare(String(a["日期"] || ""));
-    return (b[metricsSort] || 0) - (a[metricsSort] || 0);
+  const view = dashboardModel(state, {
+    account,
+    sort: metricsSort,
+    selected: publishedSelection,
+    xMode,
   });
-  const validPaths = new Set(sorted.map((r) => r.path));
-  publishedSelection = new Set(
-    [...publishedSelection].filter((p) => validPaths.has(p)),
-  );
-  const selectedCount = publishedSelection.size;
-  const allSelected = sorted.length > 0 && selectedCount === sorted.length;
-  const statCards = xMode
-    ? [
-        ["粉丝量", "粉丝量"],
-        ["曝光", "总曝光"],
-        ["互动", "总互动"],
-        ["点赞", "总点赞"],
-        ["回复", "总回复"],
-        ["转发", "总转发"],
-        ["文章", "总帖子数量"],
-      ]
-    : [
-        ["粉丝量", "粉丝量"],
-        ["阅读", "总阅读"],
-        ["点赞", "总点赞"],
-        ["收藏", "总收藏"],
-        ["评论", "总评论"],
-        ["涨粉", "文章涨粉合计"],
-        ["文章", "总文章数量"],
-      ];
-  const tableHead = xMode
-    ? "<th>帖文</th><th>分组</th><th>日期</th><th>曝光</th><th>点赞</th><th>回复</th><th>转发</th>"
-    : "<th>文章</th><th>分组</th><th>日期</th><th>阅读</th><th>点赞</th><th>收藏</th><th>涨粉</th>";
-  const tableRow = (r) => {
-    const on = publishedSelection.has(r.path);
-    const g =
-      typeof r["分组"] === "string" && r["分组"].trim()
-        ? r["分组"].trim()
-        : "";
-    const cells = xMode
-      ? `<td>${r["曝光"] ?? "—"}${cellDelta(r.path, "曝光")}</td><td>${r["点赞"] ?? "—"}${cellDelta(r.path, "点赞")}</td><td>${r["回复"] ?? "—"}${cellDelta(r.path, "回复")}</td><td>${r["转发"] ?? "—"}${cellDelta(r.path, "转发")}</td>`
-      : `<td>${r["阅读"] ?? "—"}${cellDelta(r.path, "阅读")}</td><td>${r["点赞"] ?? "—"}${cellDelta(r.path, "点赞")}</td><td>${r["收藏"] ?? "—"}${cellDelta(r.path, "收藏")}</td><td>${r["涨粉"] ?? "—"}${cellDelta(r.path, "涨粉")}</td>`;
-    return `<tr class="${on ? "is-selected" : ""}"><td class="published-check"><input type="checkbox" data-select-published="${esc(r.path)}" aria-label="选择 ${esc(r["标题"])}" ${on ? "checked" : ""}></td><td><button type="button" class="title-preview" data-published="${esc(r.path)}">${esc(r["标题"])}</button></td><td class="published-group">${g ? groupChipHtml(g) : "—"}</td><td>${esc(r["日期"])}</td>${cells}</tr>`;
-  };
-  const emptyHint = xMode
-    ? '<div class="empty-data">还没有数据。<p>帖子归档后，导入 X Analytics CSV 或在 YAML 中填写曝光/互动等字段即可查看。</p></div>'
-    : '<div class="empty-data">还没有数据。<p>文章归档后，在 YAML 中填写平台数据即可查看。</p></div>';
-  $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">让每一次表达，都有回响。</h1></div><div class="header-actions"><button type="button" id="refresh-dashboard" class="ghost icon-btn" title="从磁盘同步本地数据" aria-label="刷新">${I.refresh({ size: 18 })}</button><button id="import-notes" class="primary">更新数据</button></div></header><section class="dashboard"><div class="stats">${statCards
-      .map(
-        ([k, l]) =>
-          `<div><small>${l}</small><strong title="${k === "涨粉" ? "汇总文章 YAML 的涨粉字段，不是账号净增粉丝，也不是工作台估算" : k === "粉丝量" ? "导入数据时填写的当前粉丝量" : ""}">${k === "文章" ? rows.length.toLocaleString() : k === "粉丝量" ? (state.followers?.[account] != null ? Number(state.followers[account]).toLocaleString() : "—") : sum(k)}${deltaMark(k)}</strong></div>`,
-      )
-      .join(
-        "",
-      )}</div><div id="publishing-calendar" class="dashboard-card"></div><div class="dashboard-card"><div class="row performance-head"><h3>已发布</h3><div id="published-bulk" class="published-bulk" ${selectedCount ? "" : "hidden"}><span class="published-bulk-count">已选 ${selectedCount}</span><button type="button" id="bulk-group">${I.tags()} 设置分组</button><button type="button" id="bulk-backup">${I.folder()} 本地同步</button><button type="button" id="bulk-to-draft">移回草稿</button><button type="button" class="ghost" id="bulk-clear">取消选择</button></div><select id="metrics-sort" aria-label="文章排序方式">${sortKeys.map(([k, l]) => `<option value="${k}" ${metricsSort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>${
-      rows.length
-        ? `<table class="published-table"><thead><tr><th class="published-check"><input type="checkbox" id="published-select-all" aria-label="全选" ${allSelected ? "checked" : ""} ${selectedCount && !allSelected ? 'data-indeterminate="1"' : ""}></th>${tableHead}</tr></thead><tbody>${sorted
-            .map(tableRow)
-            .join("")}</tbody></table>`
-        : emptyHint
-    }</div></section>`;
+  metricsSort = view.sort;
+  publishedSelection = view.selected;
+  const { rows, sorted } = view;
+  $("#main").innerHTML = view.html;
   renderCalendar(rows);
   $("#metrics-sort").onchange = (e) => {
     metricsSort = e.target.value;
@@ -3306,7 +3311,7 @@ async function setPublishedGroups(paths) {
       m.remove();
       toast(group ? `已设为分组「${group}」` : "已清除分组");
     } catch (e) {
-      toast(e.message || "设置失败");
+      toastError(e, "设置失败");
     }
   };
 }
@@ -3315,7 +3320,7 @@ async function setPublishedGroups(paths) {
  * 打开已发布文章的排版预览（公众号 / 小红书），与草稿预览一致。
  * @param {string} rel vault 相对路径
  */
-async function openPublishedPreview(rel) {
+async function openPublishedPreview(rel, from = "dashboard") {
   const row = (state.archives || []).find((a) => a.path === rel);
   const title =
     row?.title || rel.split("/").pop().replace(/\.md$/, "") || "文章";
@@ -3328,11 +3333,12 @@ async function openPublishedPreview(rel) {
       // 推送草稿依赖账号级 wechatAccounts；路径首段即账号文件夹
       account: account || rel.split("/")[0] || "",
     };
+    publishedBack = from;
     page = "published-preview";
     previewPane = "wechat";
     render();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "打开失败");
   }
 }
 
@@ -3351,83 +3357,7 @@ async function backupPublishedArticle(paths, opts = {}) {
     label: opts.label,
   });
   if (!plan) return;
-  const { list, accountId, singleGroup, mixedGroups, defaultPath, perPathDefaults,
-    allHaveDefault, label, rememberTarget, defaultHint } = plan;
-
-  /** @param {string} destDir @param {boolean} [remember] */
-  const runBackup = async (destDir, remember) => {
-    let ok = 0;
-    for (const rel of list) {
-      await api("published-backup", { rel, destDir });
-      ok += 1;
-    }
-    if (remember && singleGroup && destDir !== defaultPath) {
-      await applyAccountState(
-        await api("group-set-backup-path", {
-          name: singleGroup,
-          path: destDir,
-        }),
-      );
-    } else if (
-      remember &&
-      !singleGroup &&
-      !mixedGroups &&
-      destDir !== defaultPath
-    ) {
-      await applyAccountState(
-        await api("account-set-backup-path", {
-          id: accountId,
-          path: destDir,
-        }),
-      );
-    }
-    toast(`已同步 ${ok} 篇到 ${destDir}`);
-  };
-
-  /** 按各文章分组默认路径分别同步 */
-  const runBackupByGroup = async () => {
-    let ok = 0;
-    for (const item of perPathDefaults) {
-      if (!item.dest) throw Error("部分文章缺少默认同步路径");
-      await api("published-backup", { rel: item.rel, destDir: item.dest });
-      ok += 1;
-    }
-    toast(`已按分组同步 ${ok} 篇`);
-  };
-
-  $("#backup-sync-modal")?.remove();
-  const m = document.createElement("div");
-  m.id = "backup-sync-modal";
-  m.className = "modal";
-  const canRemember = !mixedGroups;
-  const showDefaultBtn = mixedGroups ? allHaveDefault : !!defaultPath;
-  m.innerHTML = `<div class="dialog"><h2>本地同步</h2><p>将${label}备份为 Markdown 到本机文件夹。</p><p class="muted">默认路径：${esc(defaultHint)}</p>${canRemember ? `<label class="backup-remember"><input type="checkbox" id="backup-remember" ${defaultPath ? "" : "checked"}> 将本次选择的路径设为${esc(rememberTarget)}默认</label>` : ""}<div class="row"><button type="button" id="backup-cancel">取消</button>${showDefaultBtn ? `<button type="button" id="backup-pick">${I.folder()} 选择其他路径</button><button type="button" class="primary" id="backup-default">${mixedGroups ? "按分组同步到默认" : "同步到默认"}</button>` : `<button type="button" class="primary" id="backup-pick">${I.folder()} 选择并同步</button>`}</div></div>`;
-  document.body.append(m);
-  const remember = () => !!$("#backup-remember")?.checked;
-  $("#backup-cancel").onclick = () => m.remove();
-  const pickAndSync = async () => {
-    try {
-      const folder = await api("pick-backup-folder", {
-        defaultPath:
-          defaultPath || perPathDefaults.find((x) => x.dest)?.dest || "",
-      });
-      if (!folder) return;
-      await runBackup(folder, remember());
-      m.remove();
-    } catch (e) {
-      toast(e.message || "同步失败");
-    }
-  };
-  $("#backup-pick")?.addEventListener("click", pickAndSync);
-  $("#backup-default")?.addEventListener("click", async () => {
-    try {
-      if (mixedGroups) await runBackupByGroup();
-      else await runBackup(defaultPath, false);
-      m.remove();
-    } catch (e) {
-      toast(e.message || "同步失败");
-    }
-  });
+  openBackupSync(plan, { api, toast, applyAccountState, folderIcon: I.folder() });
 }
 
 /**
@@ -3447,7 +3377,7 @@ async function movePublishedToDraft(paths) {
   const msg =
     list.length === 1
       ? `将「${titleOf(list[0])}」移回草稿箱？可继续编辑后再发布。`
-      : `将选中的 ${list.length} 篇文章移回草稿箱？可继续编辑后再发布。`;
+      : `将选中的 ${fmtCount(list.length)} 篇文章移回草稿箱？可继续编辑后再发布。`;
   if (!confirm(msg)) return;
   sync();
   try {
@@ -3473,9 +3403,9 @@ async function movePublishedToDraft(paths) {
         state.documents.find((d) => sameAccount(d.account, account)) || current;
     }
     render();
-    toast(list.length === 1 ? "已移回草稿" : `已移回 ${list.length} 篇草稿`);
+    toast(list.length === 1 ? "已移回草稿" : `已移回 ${fmtCount(list.length)} 篇草稿`);
   } catch (e) {
-    toast(e.message);
+    toastError(e, "移回草稿失败");
   }
 }
 
@@ -3504,7 +3434,7 @@ async function refreshDashboardData() {
         await apply(await api("recover-refresh", state));
         m.remove();
       } catch (e) {
-        toast(e.message);
+        toastError(e, "刷新失败");
       }
     };
     return;
@@ -3512,18 +3442,16 @@ async function refreshDashboardData() {
   try {
     await apply(await api("refresh"));
   } catch (e) {
-    toast(e.message);
+    toastError(e, "刷新失败");
   }
 }
 
 async function renderTopics() {
   if (!account) {
-    $("#main").innerHTML =
-      `<header><div class="header-lead"><h1 class="dashboard-tagline">灵感库</h1></div></header><section class="dashboard"><div class="empty-state"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">请先在设置中添加账号</p></div></section>`;
+    $("#main").innerHTML = topicsShellHtml(false);
     return;
   }
-  $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">灵感库</h1></div></header><section class="dashboard topic-dashboard"><div class="topic-composer"><textarea id="topic-input" rows="5" placeholder="记下灵感… 支持 Markdown"></textarea><div class="topic-composer-bar"><span class="muted">Markdown · ⌘/Ctrl + Enter 保存</span><button type="button" id="topic-save" class="primary">记下</button></div></div><div class="topic-grid" id="topic-grid"><p class="muted">加载中…</p></div></section>`;
+  $("#main").innerHTML = topicsShellHtml(true);
 
   /** 从灵感写成草稿并进入写作页 */
   const writeFromTopic = async (rel) => {
@@ -3563,26 +3491,7 @@ async function renderTopics() {
     if (page !== "topics") return;
     const grid = $("#topic-grid");
     if (!grid) return;
-    grid.innerHTML =
-      list
-        .map((t) => {
-          const when = t.updated
-            ? new Date(t.updated).toLocaleString("zh-CN")
-            : "";
-          const md = typeof t.body === "string" ? t.body : "";
-          const plain = md
-            .replace(/\r\n/g, "\n")
-            .replace(/^#{1,6}\s+/gm, "")
-            .replace(/\*\*([^*]+)\*\*/g, "$1")
-            .replace(/\*([^*]+)\*/g, "$1")
-            .replace(/`([^`]+)`/g, "$1")
-            .replace(/^>\s?/gm, "")
-            .replace(/^[-*+]\s+/gm, "• ")
-            .trim();
-          return `<div class="result-card topic-card" data-topic="${esc(t.path)}"><div class="topic-card-head"><time datetime="${esc(t.updated || "")}">${esc(when)}</time><div class="topic-card-actions"><button type="button" class="ghost icon-btn" data-write-topic="${esc(t.path)}" title="写成文章" aria-label="写成文章">${I.pen({ size: 15 })}</button><button type="button" class="ghost icon-btn danger" data-delete-topic="${esc(t.path)}" title="删除灵感" aria-label="删除灵感">${I.trash({ size: 15 })}</button></div></div><div class="topic-card-body" data-open-topic="${esc(t.path)}" role="button" tabindex="0">${plain ? esc(plain) : '<span class="muted">（空）</span>'}</div></div>`;
-        })
-        .join("") ||
-      '<div class="empty-state topic-empty"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">还没有灵感，在上方写一条吧</p></div>';
+    grid.innerHTML = topicCardsHtml(list);
 
     const deleteTopic = async (rel) => {
       if (!(await askConfirm("删除灵感", "确定删除这条灵感？"))) return;
@@ -3591,7 +3500,7 @@ async function renderTopics() {
         $("#topic-drawer")?.remove();
         toast("已删除");
       } catch (err) {
-        toast(err.message);
+        toastError(err, "删除失败");
       }
     };
 
@@ -3601,7 +3510,7 @@ async function renderTopics() {
         try {
           await writeFromTopic(b.dataset.writeTopic);
         } catch (err) {
-          toast(err.message);
+          toastError(err, "打开失败");
         }
       };
     });
@@ -3655,7 +3564,7 @@ async function renderTopics() {
       toast("已记下");
       input?.focus();
     } catch (err) {
-      toast(err.message);
+      toastError(err, "保存失败");
     }
   };
 
@@ -3684,9 +3593,8 @@ async function renderTopics() {
     draw(hydrated);
   } catch (err) {
     const grid = $("#topic-grid");
-    if (grid)
-      grid.innerHTML = `<p class="muted">${esc(err.message || "加载失败")}</p>`;
-    toast(err.message);
+    if (grid) grid.innerHTML = '<p class="muted">加载失败</p>';
+    toastError(err, "加载失败");
   }
 }
 
@@ -3700,7 +3608,7 @@ async function openTopicDrawer(rel, opts = {}) {
   try {
     topic = await api("topics-read", { path: rel });
   } catch (err) {
-    toast(err.message);
+    toastError(err, "打开失败");
     return;
   }
   $("#topic-drawer")?.remove();
@@ -3757,7 +3665,7 @@ async function openTopicDrawer(rel, opts = {}) {
       opts.onSaved?.(list);
       toast("已保存");
     } catch (err) {
-      toast(err.message);
+      toastError(err, "保存失败");
     }
   };
   $("#topic-drawer-write").onclick = async () => {
@@ -3771,7 +3679,7 @@ async function openTopicDrawer(rel, opts = {}) {
         String(topic.body || "")
           .split(/\r?\n/)
           .map((l) => l.replace(/^#+\s*/, "").trim())
-          .find(Boolean) || "未命名文章";
+          .find(Boolean) || PLACEHOLDER_TITLE;
       const d = {
         id: crypto.randomUUID(),
         title: firstLine.slice(0, 80),
@@ -3798,7 +3706,7 @@ async function openTopicDrawer(rel, opts = {}) {
       persist();
       render();
     } catch (err) {
-      toast(err.message);
+      toastError(err, "打开失败");
     }
   };
 }
@@ -3817,225 +3725,6 @@ async function setAgentEnabled(id, on) {
   await persist();
 }
 
-
-/**
- * 侧栏 Agent / 模型联级选择器 HTML。
- */
-function modelPickerHTML() {
-  const provider = railProviderId(state);
-  const p = providerMeta(state, provider);
-  const label = railModelLabel(state, provider);
-  const agents = selectableAgentProviders(state);
-  const agentRows = agents.length
-    ? agents
-        .map((agent) => {
-          const models =
-            agent.id === "zcode" ? [] : getAgentModelList(state, agent.id);
-          const usingAgent = state.provider === agent.id;
-          const modelBtns = [
-            `<button type="button" role="menuitemradio" class="model-picker-option" data-provider="${agent.id}" data-model="" aria-checked="${usingAgent && !state.model}">${usingAgent && !state.model ? "✓ " : ""}默认</button>`,
-            ...models.map(
-              (m) =>
-                `<button type="button" role="menuitemradio" class="model-picker-option" data-provider="${agent.id}" data-model="${esc(m)}" aria-checked="${usingAgent && state.model === m}">${usingAgent && state.model === m ? "✓ " : ""}${esc(m)}</button>`,
-            ),
-          ].join("");
-          return `<div class="model-picker-agent" data-agent="${agent.id}">
-            <button type="button" class="model-picker-agent-btn" role="menuitem" aria-haspopup="menu" aria-expanded="false">
-              <span class="model-picker-logo">${agentLogoSvg(agent.id, 16)}</span>
-              <span class="model-picker-agent-name">${esc(agent.label)}</span>
-              ${usingAgent ? `<span class="model-picker-current">使用中</span>` : ""}
-              ${I.chevronRight({ size: 12 })}
-            </button>
-            <div class="model-picker-submenu" hidden role="menu">${modelBtns}</div>
-          </div>`;
-        })
-        .join("")
-    : `<p class="model-picker-empty">暂无可用的 Agent</p>`;
-  return `<div class="model-picker" id="model-picker">
-    <button type="button" id="model-picker-trigger" class="model-picker-trigger" title="${esc(p?.label || "")} · ${esc(label)}" aria-label="选择模型：${esc(label)}" aria-haspopup="menu" aria-expanded="false">
-      <span class="model-picker-logo">${agentLogoSvg(provider, 16)}</span>
-      <span class="model-picker-label">${esc(label)}</span>
-      ${I.chevronDown({ size: 12 })}
-    </button>
-    <div id="model-picker-menu" class="model-picker-menu" hidden role="menu">${agentRows}</div>
-  </div>`;
-}
-
-/**
- * 绑定侧栏模型联级菜单：一级 Agent，二级已添加模型（含默认）。
- * 菜单使用 fixed 定位，避免被 composer / rail 裁切。
- */
-function bindModelPicker() {
-  const root = $("#model-picker");
-  const trigger = $("#model-picker-trigger");
-  const menu = $("#model-picker-menu");
-  if (!root || !trigger || !menu) return;
-
-  /** @type {((e: Event) => void) | null} */
-  let onDocPointer = null;
-
-  const clearFixed = (el) => {
-    el.style.position = "";
-    el.style.left = "";
-    el.style.right = "";
-    el.style.top = "";
-    el.style.bottom = "";
-    el.style.zIndex = "";
-    el.classList.remove("is-fixed");
-  };
-
-  const closeAll = () => {
-    menu.setAttribute("hidden", "");
-    trigger.setAttribute("aria-expanded", "false");
-    clearFixed(menu);
-    root.querySelectorAll(".model-picker-submenu").forEach((el) => {
-      el.setAttribute("hidden", "");
-      clearFixed(el);
-    });
-    root.querySelectorAll(".model-picker-agent-btn").forEach((btn) => {
-      btn.setAttribute("aria-expanded", "false");
-    });
-    if (onDocPointer) {
-      document.removeEventListener("pointerdown", onDocPointer, true);
-      onDocPointer = null;
-    }
-    if (activeComposerMenuDismiss === closeAll) activeComposerMenuDismiss = null;
-  };
-
-  const placeMenu = () => {
-    const rect = trigger.getBoundingClientRect();
-    menu.classList.add("is-fixed");
-    menu.style.position = "fixed";
-    menu.style.zIndex = "200";
-    menu.style.left = "auto";
-    menu.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
-    menu.style.top = "auto";
-    menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 8)}px`;
-  };
-
-  const placeSubmenu = (agentEl) => {
-    const sub = agentEl.querySelector(".model-picker-submenu");
-    const btn = agentEl.querySelector(".model-picker-agent-btn");
-    if (!sub || !btn) return;
-    sub.classList.add("is-fixed");
-    sub.style.position = "fixed";
-    sub.style.zIndex = "201";
-    const btnRect = btn.getBoundingClientRect();
-    const subW = sub.offsetWidth || 160;
-    const subH = sub.offsetHeight || 40;
-    let left = btnRect.left - subW - 4;
-    if (left < 8) left = Math.min(btnRect.right + 4, window.innerWidth - subW - 8);
-    let top = btnRect.bottom - subH;
-    if (top < 8) top = 8;
-    if (top + subH > window.innerHeight - 8)
-      top = Math.max(8, window.innerHeight - subH - 8);
-    sub.style.left = `${left}px`;
-    sub.style.top = `${top}px`;
-    sub.style.right = "auto";
-    sub.style.bottom = "auto";
-  };
-
-  const openSubmenu = (agentEl) => {
-    root.querySelectorAll(".model-picker-agent").forEach((el) => {
-      const sub = el.querySelector(".model-picker-submenu");
-      const btn = el.querySelector(".model-picker-agent-btn");
-      const open = !!agentEl && el === agentEl;
-      if (sub) {
-        if (open) {
-          sub.removeAttribute("hidden");
-          placeSubmenu(el);
-        } else {
-          sub.setAttribute("hidden", "");
-          clearFixed(sub);
-        }
-      }
-      if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
-    });
-  };
-
-  trigger.onclick = (e) => {
-    e.stopPropagation();
-    const willOpen = menu.hasAttribute("hidden");
-    dismissActiveComposerMenu();
-    if (!willOpen) return;
-    menu.removeAttribute("hidden");
-    trigger.setAttribute("aria-expanded", "true");
-    activeComposerMenuDismiss = closeAll;
-    placeMenu();
-    const active = root.querySelector(
-      `.model-picker-agent[data-agent="${CSS.escape(railProviderId(state))}"]`,
-    );
-    if (active) openSubmenu(active);
-    onDocPointer = (ev) => {
-      const t = /** @type {Node} */ (ev.target);
-      if (root.contains(t) || menu.contains(t)) return;
-      if (
-        [...root.querySelectorAll(".model-picker-submenu")].some((s) =>
-          s.contains(t),
-        )
-      )
-        return;
-      closeAll();
-    };
-    document.addEventListener("pointerdown", onDocPointer, true);
-  };
-
-  root.querySelectorAll(".model-picker-agent").forEach((agentEl) => {
-    const btn = agentEl.querySelector(".model-picker-agent-btn");
-    if (!btn) return;
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const sub = agentEl.querySelector(".model-picker-submenu");
-      const opening = sub?.hasAttribute("hidden");
-      openSubmenu(opening ? agentEl : null);
-    };
-    agentEl.onmouseenter = () => openSubmenu(agentEl);
-  });
-
-  root.querySelectorAll(".model-picker-option[data-provider]").forEach((opt) => {
-    opt.onclick = async (e) => {
-      e.stopPropagation();
-      const provider = opt.getAttribute("data-provider") || "";
-      const model = opt.getAttribute("data-model") || "";
-      if (!provider || !agentInstalled(state, provider) || !agentEnabled(state, provider)) {
-        toast("该 Agent 不可用");
-        return;
-      }
-      state.provider = provider;
-      state.model = model;
-      closeAll();
-      await persistAgentModels();
-      const label = railModelLabel(state, provider);
-      const logo = trigger.querySelector(".model-picker-logo");
-      const text = trigger.querySelector(".model-picker-label");
-      if (logo) logo.innerHTML = agentLogoSvg(provider, 16);
-      if (text) text.textContent = label;
-      const agentLabel = providerMeta(state, provider)?.label || "";
-      trigger.title = `${agentLabel} · ${label}`;
-      trigger.setAttribute("aria-label", `选择模型：${label}`);
-      root.querySelectorAll(".model-picker-option[data-provider]").forEach((btn) => {
-        const on =
-          btn.getAttribute("data-provider") === provider &&
-          (btn.getAttribute("data-model") || "") === model;
-        btn.setAttribute("aria-checked", on ? "true" : "false");
-        const raw = (btn.getAttribute("data-model") || "") || "默认";
-        const name = btn.getAttribute("data-model") ? raw : "默认";
-        btn.textContent = on ? `✓ ${name}` : name;
-      });
-      root.querySelectorAll(".model-picker-agent").forEach((el) => {
-        const mark = el.querySelector(".model-picker-current");
-        const isOn = el.getAttribute("data-agent") === provider;
-        if (isOn && !mark) {
-          const name = el.querySelector(".model-picker-agent-name");
-          name?.insertAdjacentHTML(
-            "afterend",
-            `<span class="model-picker-current">使用中</span>`,
-          );
-        } else if (!isOn && mark) mark.remove();
-      });
-    };
-  });
-}
 
 
 function openAgentDetail(id, tab = "connection") {
@@ -4252,7 +3941,7 @@ function bindAgentModelControls(p) {
         }
       } catch (e) {
         setModelRowStatus(p.id, model, e.message || "失败", "err");
-        toast(e.message || "连接失败");
+        toastError(e, "连接失败");
       } finally {
         btn.disabled = false;
       }
@@ -4276,7 +3965,7 @@ async function runAgentDefaultTest(id) {
       );
     } else toast(result.error || "连接失败");
   } catch (e) {
-    toast(e.message || "连接失败");
+    toastError(e, "连接失败");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4332,7 +4021,7 @@ function bindAgentListControls() {
         if (!refreshAgentCardList()) render();
       } catch (e) {
         input.checked = !input.checked;
-        toast(e.message || "保存失败");
+        toastError(e, "保存失败");
         input.disabled = false;
       }
     };
@@ -4490,106 +4179,7 @@ function renderSettings() {
     settingsTab !== "skills"
   )
     settingsTab = "config";
-  const tabs = [
-    { id: "config", title: "配置" },
-    { id: "agents", title: "模型" },
-    { id: "accounts", title: "账号" },
-    { id: "groups", title: "分组" },
-    { id: "skills", title: "技能" },
-  ];
-
-  const update = state._update;
-  const updateNotes = String(update?.notes || "").trim();
-  const updateNotesHtml = updateNotes
-    ? `<div class="settings-update-notes"><div class="settings-status-row"><div><span class="settings-field-label">${update.available ? `新版本 ${esc(update.latest)} 更新内容` : `最新版本 ${esc(update.latest || state._appVersion || "")} 更新内容`}</span></div></div><div class="settings-update-body is-md">${safeHTML(updateNotes)}</div></div>`
-    : "";
-  const configBody = [
-    settingsSection({
-      control: settingsPanel(
-        `<h3 class="settings-section-title">关于</h3>` +
-          `<div class="settings-app-identity"><img src="assets/logo.png" alt="" class="settings-app-logo" width="48" height="48"><div class="settings-app-meta"><strong class="settings-app-name">Aster*</strong><div class="settings-status-row"><div><span class="settings-field-label">当前版本</span><strong class="settings-version">${esc(state._appVersion || "…")}</strong></div>${update?.available ? `<div><span class="settings-field-label">最新版本</span><strong class="settings-version settings-version-latest">${esc(update.latest)}</strong></div>` : ""}</div></div></div>` +
-          updateNotesHtml +
-          `<div class="settings-panel-footer"><button type="button" id="open-releases">${I.external()} 发布页</button><button type="button" id="check-update">${I.refresh()} 检测更新</button>${update?.available ? `<button type="button" class="primary" id="install-update">下载并安装</button>` : ""}</div>`,
-      ),
-    }),
-    settingsSection({
-      control: settingsPanel(
-        `<h3 class="settings-section-title">仓库路径</h3>` +
-          `${state.warnings?.length ? `<p class="notice">${state.warnings.map(esc).join("<br>")}</p>` : ""}` +
-          `<span class="settings-path-row"><input id="vault-path" value="${esc(state.vaultPath || state.source || "")}" placeholder="选择 Content_OS 目录" readonly><button type="button" id="pick-vault" ${state.vaultLocked ? "disabled" : ""}>${I.folder()} 选择</button><button type="button" class="ghost" id="refresh-vault">${I.refresh()} 刷新</button></span>` +
-          (state.vaultLocked
-            ? `<p class="settings-hint">当前仓库由环境变量指定，无法在界面中更改。</p>`
-            : ""),
-      ),
-    }),
-  ].join("");
-
-  const agentsBody = [
-    settingsSection({
-      className: "settings-section-agents",
-      control: `<section id="agent-usage" class="agent-usage"></section>`,
-    }),
-    settingsSection({
-      title: "模型连接",
-      className: "settings-section-agents",
-      action: `<button type="button" class="primary" id="add-agent-provider">${I.plus()} 添加</button>`,
-      control: `<div class="agent-card-list">${connectedAgentProviders(state).map((p) => agentListItemHtml(state, p)).join("")}</div>`,
-    }),
-  ].join("");
-
-  const accounts = accountList();
-  const accountsBody = settingsSection({
-    control:
-      `<div class="settings-panel-toolbar"><button type="button" id="register-account">${I.folder()} 选择文件夹</button><button type="button" class="primary" id="create-account">${I.plus()} 新建账号</button></div>` +
-      (accounts.length
-        ? `<div class="account-list">${accounts
-            .map(
-              (a) =>
-                `<button type="button" class="account-list-item" data-open-account="${esc(a.id)}"><span class="account-avatar-btn account-avatar-md" aria-hidden="true">${accountAvatarHtml(a)}</span><span class="account-list-main"><strong>${esc(a.label)} <em class="account-mode-tag">${esc(accountModeLabel(a.mode))}</em></strong><span class="muted">${a.drafts ?? 0} 草稿 · ${a.archives ?? 0} 归档 · ${formatBytes(a.bytes)}</span></span><span class="account-list-chevron" aria-hidden="true">›</span></button>`,
-            )
-            .join("")}</div>`
-        : settingsPanel(
-            `<p class="settings-empty">尚未添加账号。可选择仓库内已有文件夹，或新建账号。</p>`,
-          )),
-  });
-
-  const groups = groupNames(state);
-  const groupsBody = settingsSection({
-    control:
-      `<div class="settings-panel-toolbar"><button type="button" id="sync-grouped-articles">${I.folder()} 本地同步</button><button type="button" class="primary" id="create-group">${I.plus()} 新建分组</button></div>` +
-      (groups.length
-        ? settingsPanel(
-            `<table class="groups-table"><thead><tr><th>分组</th><th>本地同步默认路径</th><th class="groups-actions-col">操作</th></tr></thead><tbody>${groups
-              .map((name) => {
-                const backup = state.groups?.[name]?.backupPath || "";
-                return `<tr><td>${groupChipHtml(name)}</td><td><span class="settings-path-row groups-path-row"><input type="text" value="${esc(backup)}" placeholder="未设置，同步时可选择并记住" readonly><button type="button" data-pick-group-backup="${esc(name)}">${I.folder()} 选择</button>${backup ? `<button type="button" class="ghost" data-clear-group-backup="${esc(name)}">清除</button>` : ""}</span></td><td class="groups-actions-col"><button type="button" class="ghost" data-rename-group="${esc(name)}">重命名</button><button type="button" class="ghost" data-delete-group="${esc(name)}">删除</button></td></tr>`;
-              })
-              .join("")}</tbody></table>`,
-            "settings-panel-flush",
-          )
-        : settingsPanel(
-            `<p class="settings-empty">还没有分组。新建后即可在文章中选用，并为每个分组设置默认同步路径。</p>`,
-          )),
-  });
-
-  const body =
-    settingsTab === "config"
-      ? configBody
-      : settingsTab === "agents"
-        ? agentsBody
-        : settingsTab === "accounts"
-          ? accountsBody
-          : settingsTab === "skills"
-            ? `<div id="skills-settings-root"></div>`
-            : groupsBody;
-
-  $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">设置</h1></div></header><section class="dashboard settings"><nav class="settings-tabs" role="tablist">${tabs
-      .map(
-        (t) =>
-          `<button type="button" role="tab" data-settings-tab="${t.id}" aria-selected="${settingsTab === t.id}" class="${settingsTab === t.id ? "active" : ""}">${t.title}</button>`,
-      )
-      .join("")}</nav><div class="settings-body">${body}</div></section>`;
+  $("#main").innerHTML = settingsHtml(settingsTab, state, accountList());
   $$("[data-settings-tab]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -4620,7 +4210,7 @@ function renderSettings() {
       try {
         await api("update-open-releases");
       } catch (e) {
-        toast(e.message || "无法打开发布页");
+        toastError(e, "无法打开发布页");
       }
     };
     $("#check-update").onclick = () => checkForAppUpdate({ manual: true });
@@ -4636,7 +4226,7 @@ function renderSettings() {
         await applyAccountState(result);
         toast("已切换内容仓库");
       } catch (e) {
-        toast(e.message || "切换失败");
+        toastError(e, "切换失败");
       }
     };
     $("#refresh-vault").onclick = () => refreshVault();
@@ -4656,7 +4246,7 @@ function renderSettings() {
           );
           toast("已创建账号");
         } catch (e) {
-          toast(e.message || "创建失败");
+          toastError(e, "创建失败");
         }
       };
     if (registerBtn) registerBtn.onclick = () => pickAndRegisterAccountFolder();
@@ -4676,7 +4266,7 @@ function renderSettings() {
         await applyAccountState(await api("group-upsert", { name }));
         toast("分组已创建");
       } catch (e) {
-        toast(e.message || "创建失败");
+        toastError(e, "创建失败");
       }
     };
     $$("[data-rename-group]").forEach((b) => {
@@ -4696,7 +4286,7 @@ function renderSettings() {
           );
           toast("已重命名");
         } catch (e) {
-          toast(e.message || "重命名失败");
+          toastError(e, "重命名失败");
         }
       };
     });
@@ -4713,7 +4303,7 @@ function renderSettings() {
           await applyAccountState(await api("group-delete", { name }));
           toast("已删除分组");
         } catch (e) {
-          toast(e.message || "删除失败");
+          toastError(e, "删除失败");
         }
       };
     });
@@ -4731,7 +4321,7 @@ function renderSettings() {
           );
           toast("已清除分组默认同步路径");
         } catch (e) {
-          toast(e.message || "清除失败");
+          toastError(e, "清除失败");
         }
       };
     });
@@ -4747,7 +4337,7 @@ async function syncAllGroupedArticles() {
   const paths = groupedArchivePaths(state);
   if (!paths.length) return toast("没有已分组的已发布文章");
   await backupPublishedArticle(paths, {
-    label: `全部有分组的 ${paths.length} 篇文章`,
+    label: `全部有分组的 ${fmtCount(paths.length)} 篇文章`,
   });
 }
 
@@ -4768,7 +4358,7 @@ async function pickGroupBackupPath(name) {
     );
     toast("分组默认同步路径已保存");
   } catch (e) {
-    toast(e.message || "设置失败");
+    toastError(e, "设置失败");
   }
 }
 
@@ -4790,7 +4380,7 @@ async function pickAccountBackupPath(accountId) {
     );
     toast("默认备份路径已保存");
   } catch (e) {
-    toast(e.message || "设置失败");
+    toastError(e, "设置失败");
   }
 }
 
@@ -4846,7 +4436,7 @@ async function pickAndSetAccountAvatar(accountId) {
     await applyAccountState(result);
     toast("头像已更新");
   } catch (e) {
-    toast(e.message || "头像更新失败");
+    toastError(e, "头像更新失败");
   }
 }
 
@@ -4876,7 +4466,7 @@ async function pickAndRegisterAccountFolder() {
     await applyAccountState(result);
     toast("已添加账号");
   } catch (e) {
-    toast(e.message || "添加失败");
+    toastError(e, "添加失败");
   }
 }
 
@@ -4935,6 +4525,161 @@ async function applyAccountState(result) {
   await refreshDraftProjects();
   render();
 }
+/** 切换当前账号，不改变所在页面；日历范围回到当前账号。 */
+async function switchAccount(id) {
+  sync();
+  await persist();
+  account = id;
+  publishedSelection = new Set();
+  current = state.documents.find((d) => sameAccount(d.account, account));
+  pending = null;
+  calScope = "account";
+  calSelected = null;
+  loadCollapsedProjects();
+  await refreshDraftProjects();
+}
+
+/** 打开草稿；草稿不在当前账号时先切过去（日历、总览会跨账号打开）。 */
+async function openDraft(id) {
+  sync();
+  const doc = state.documents.find((d) => d.id === id);
+  if (!doc) return;
+  if (!sameAccount(doc.account, account)) await switchAccount(doc.account);
+  await persist();
+  current = doc;
+  page = "write";
+  pending = null;
+  render();
+}
+
+/**
+ * 从日历、总览打开已发布预览：先切到文章所在账号（推送草稿按账号取配置），返回时回到来源页。
+ * @param {string} rel
+ * @param {string} from
+ */
+async function openPublishedAnywhere(rel, from) {
+  const owner =
+    (state.archives || []).find((a) => a.path === rel)?.account ||
+    rel.split("/")[0];
+  if (owner && !sameAccount(owner, account)) await switchAccount(owner);
+  await openPublishedPreview(rel, from);
+}
+
+/** 进入日历页时回到当月、清除选中；范围由入口决定（侧栏 = 当前账号，总览 = 全部账号）。 */
+function resetCalendarView(scope) {
+  const now = new Date();
+  calYear = now.getFullYear();
+  calMonth = now.getMonth() + 1;
+  calScope = scope;
+  calSelected = null;
+}
+
+function shiftCalendar(delta) {
+  const d = new Date(calYear, calMonth - 1 + delta, 1);
+  calYear = d.getFullYear();
+  calMonth = d.getMonth() + 1;
+  calSelected = null;
+  render();
+}
+
+/**
+ * 排期、改期或取消排期（date 为 null）。不做乐观更新：写入成功后重新加载。
+ * @param {string} id
+ * @param {string|null} date
+ */
+async function scheduleDraft(id, date) {
+  const doc = state.documents.find((d) => d.id === id);
+  if (!doc) return;
+  const before = doc.publishAt || null;
+  if (before === date) return;
+  calBusy = { id, kind: "schedule" };
+  render();
+  try {
+    const result = await api("draft-schedule", { id, date });
+    calBusy = null;
+    await applyAccountState(result);
+    toast(
+      date
+        ? before
+          ? `已改期到 ${monthDay(date)}`
+          : `已排到 ${monthDay(date)}`
+        : "已取消排期",
+    );
+  } catch (e) {
+    calBusy = null;
+    render();
+    toastError(e, "排期失败");
+  }
+}
+
+function renderCalendarPage() {
+  if (!accountList().length) {
+    $("#main").innerHTML = calendarEmptyHtml();
+    return;
+  }
+  mountCalendar($("#main"), {
+    model: monthEvents(state, {
+      scope: calScope === "all" ? "all" : account,
+      year: calYear,
+      month: calMonth,
+      today: localDate(),
+    }),
+    view: {
+      all: calScope === "all",
+      scopeLabel: accountLabelOf(accountList(), account),
+      selected: calSelected,
+      busy: calBusy,
+      accounts: accountList(),
+      focus: calFocus,
+    },
+    on: {
+      scope: (scope) => {
+        calScope = scope;
+        calSelected = null;
+        render();
+      },
+      shift: shiftCalendar,
+      today: () => {
+        resetCalendarView(calScope);
+        render();
+      },
+      select: (date) => {
+        calSelected = date;
+        render();
+      },
+      focus: (selector) => {
+        calFocus = selector;
+      },
+      schedule: scheduleDraft,
+      publish: (id) => publishDraft(id, () => {}),
+      openDraft,
+      openPublished: (rel) => openPublishedAnywhere(rel, "calendar"),
+    },
+  });
+  calFocus = "";
+}
+
+function renderOverviewPage() {
+  mountOverview($("#main"), {
+    model: overviewModel(state, { today: localDate() }),
+    accounts: accountList(),
+    on: {
+      account: async (id) => {
+        await switchAccount(id);
+        page = "dashboard";
+        render();
+      },
+      board: () => {
+        resetCalendarView("all");
+        page = "calendar";
+        render();
+      },
+      openDraft,
+      openPublished: (rel) => openPublishedAnywhere(rel, "overview"),
+    },
+  });
+}
+
 async function refreshVault() {
   if (busy) return toast("AI 正在回复，请结束后刷新");
   sync();
@@ -4959,7 +4704,7 @@ async function refreshVault() {
         m.remove();
         await apply(result);
       } catch (e) {
-        toast(e.message);
+        toastError(e, "刷新失败");
       }
     };
     return;
@@ -4967,7 +4712,7 @@ async function refreshVault() {
   try {
     await apply(await api("refresh"));
   } catch (e) {
-    toast(e.message);
+    toastError(e, "刷新失败");
   }
 }
 function putTag(reference, doc = current, session = conversation(doc)) {
@@ -5045,7 +4790,7 @@ async function uploadChatFiles() {
     if (added.some((r) => r.status !== "ready"))
       toast("部分文件未能提取文字，请在项目素材中查看原因");
   } catch (e) {
-    toast(e.message);
+    toastError(e, "上传失败");
   } finally {
     if (button.isConnected) button.disabled = false;
   }
@@ -5085,7 +4830,7 @@ async function chooseChatFile() {
         c.composerPosition = insertionPosition;
         putTag({ kind: "file", fileId: r.id, label: r.name }, doc, c);
       } catch (err) {
-        toast(err.message);
+        toastError(err, "添加失败");
       }
     };
     const list = () => {
@@ -5113,7 +4858,7 @@ async function chooseChatFile() {
     list();
     $("#reference-search").focus();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "加载失败");
   }
 }
 function openPreview({
@@ -5154,6 +4899,10 @@ function openPreview({
     };
   }
 }
+/**
+ * 素材库：配图栏是文章里嵌的图（从状态里直接算），素材栏是上传的参考文件（读列表）。
+ * 两栏各记各的筛选；进页面就读一次文件列表，让文件数直接出现。
+ */
 async function renderMaterials() {
   const drafts = state.documents.filter((d) => sameAccount(d.account, account));
   if (
@@ -5161,45 +4910,94 @@ async function renderMaterials() {
     !drafts.some((d) => d.id === materialsFilter)
   )
     materialsFilter = "all";
+  const images = galleryImages(state, account);
+  if (
+    galleryFilter &&
+    !images.some((it) => it.articles.includes(galleryFilter))
+  )
+    galleryFilter = "";
   const uploadTarget =
     materialsFilter !== "all"
       ? drafts.find((d) => d.id === materialsFilter)
       : sameAccount(current?.account, account)
         ? current
         : drafts[0];
-  $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">素材库</h1></div><div class="header-actions"><select id="material-filter" aria-label="按文章筛选素材"><option value="all">全部素材</option>${drafts.map((d) => `<option value="${d.id}">${esc(d.title)}</option>`).join("")}</select><button id="upload-reference" class="primary" ${uploadTarget ? "" : "disabled"}>${I.upload()} 上传文件</button></div></header><section class="dashboard"><div id="project-files" class="material-cards"></div></section>`;
-  $("#material-filter").value = materialsFilter;
-  $("#material-filter").onchange = (e) => {
-    materialsFilter = e.target.value;
+  const tab = materialsTab;
+  // 每次渲染一个序号：读取结果回来时如果已经过期（又渲染过、或离开本页）就丢弃
+  const seq = ++materialsSeq;
+  const stale = () => seq !== materialsSeq || page !== "materials";
+  $("#main").innerHTML = libraryHtml({
+    tab,
+    images,
+    drafts,
+    imageFilter: galleryFilter,
+    fileFilter: materialsFilter,
+    fileCount: materialsCount,
+    hasUploadTarget: !!uploadTarget,
+  });
+  /** 切栏、换筛选都整页重画；抽屉挂在 body 上，先收掉 */
+  const rerender = () => {
     $("#reference-drawer")?.remove();
     $("#published-drawer")?.remove();
-    if (materialsFilter !== "all")
-      current =
-        state.documents.find((d) => d.id === materialsFilter) || current;
     renderMaterials();
   };
+  bindLibraryHeader($("#main"), {
+    tab: (key) => {
+      materialsTab = key;
+      rerender();
+    },
+    filter: (value) => {
+      if (tab === "images") galleryFilter = value;
+      else {
+        materialsFilter = value;
+        if (materialsFilter !== "all")
+          current =
+            state.documents.find((d) => d.id === materialsFilter) || current;
+      }
+      rerender();
+    },
+  });
+  /** 文件数跟着列表变：就地更新按钮上的数量，不整页重画 */
+  const setCount = (list) => {
+    materialsCount = list.length;
+    setSegCount($('[data-lib-tab="files"]'), materialsCount);
+  };
 
-  /** 渲染素材卡片列表 */
+  if (tab === "images") {
+    const items = galleryFilter
+      ? images.filter((it) => it.articles.includes(galleryFilter))
+      : images;
+    const grid = $("#gallery-grid");
+    grid.innerHTML = galleryGridHTML(items);
+    bindGalleryCopy(grid, items, { api, toast, assetUrl });
+  } else {
+    $("#project-files").innerHTML = libraryNoticeHtml("正在读取素材…");
+    bindLibraryUpload($("#upload-reference"), async () => {
+      if (!uploadTarget) return toast("请先创建一篇草稿再上传");
+      try {
+        if (!(await persist())) return;
+        const list = await uploadProjectFiles(uploadTarget.id);
+        if (stale() || !list) return;
+        const next = await api("materials-list", { account });
+        if (stale()) return;
+        setCount(next);
+        draw(next);
+      } catch (e) {
+        toastError(e, "上传失败");
+      }
+    });
+  }
+
+  /** 画素材栏并绑定预览与右键菜单；只有停在素材栏、且这次渲染没过期时才画 */
   const draw = async (list) => {
-    if (page !== "materials") return;
-    const filtered =
-      materialsFilter === "all"
-        ? list
-        : list.filter((m) =>
-            (m.usedBy || []).some((u) => u.id === materialsFilter),
-          );
-    const rows = await Promise.all(filtered.map(hydrateMaterialPreview));
-    $("#project-files").innerHTML =
-      rows
-        .map((r) => materialPreviewCardHTML(r, { showRefCount: true }))
-        .join("") ||
-      '<div class="empty-state"><img src="assets/empty-materials.png" alt="" class="empty-state-img" /><p class="empty-state-text">空空如也</p></div>';
-    $$("#project-files [data-ref-preview]").forEach(
-      (b) =>
-        (b.onclick = async () => {
+    if (stale() || tab !== "files") return;
+    await drawLibraryFiles($("#project-files"), list, {
+      articleId: materialsFilter,
+      hydrate: hydrateMaterialPreview,
+      on: {
+        preview: async (id) => {
           try {
-            const r = await api("materials-read", b.dataset.refPreview);
+            const r = await api("materials-read", id);
             openPreview({
               title: r.name,
               text: r.text || r.error,
@@ -5209,114 +5007,69 @@ async function renderMaterials() {
               doc: uploadTarget || current,
             });
           } catch (e) {
-            toast(e.message);
+            toastError(e, "打开失败");
           }
-        }),
-    );
-    $$("[data-material]").forEach((card) => {
-      card.oncontextmenu = (e) => {
-        e.preventDefault();
-        const id = card.dataset.material;
-        const items = [
-          {
-            label: "删除素材",
-            danger: true,
-            run: async () => {
-              if (!confirm("确定删除此素材？将从所有文章解除引用。")) return;
-              try {
-                draw(await api("materials-delete", id));
-                toast("素材已删除");
-              } catch (err) {
-                toast(err.message);
-              }
-            },
-          },
-        ];
-        if (materialsFilter !== "all" && uploadTarget) {
-          items.unshift({
-            label: "关联到当前筛选文章",
-            run: async () => {
-              try {
-                await api("materials-link", {
-                  articleId: uploadTarget.id,
-                  id,
-                });
-                draw(await api("materials-list", { account }));
-                toast("已关联");
-              } catch (err) {
-                toast(err.message);
-              }
-            },
-          });
-        }
-        showContextMenu(e.clientX, e.clientY, items);
-      };
+        },
+        menu: (id, x, y) =>
+          showContextMenu(
+            x,
+            y,
+            fileMenuItems(
+              {
+                id,
+                linkTo:
+                  materialsFilter !== "all" && uploadTarget
+                    ? uploadTarget.id
+                    : null,
+              },
+              {
+                remove: async (fileId) => {
+                  if (!confirm("确定删除此素材？将从所有文章解除引用。"))
+                    return;
+                  try {
+                    const next = await api("materials-delete", fileId);
+                    if (stale()) return;
+                    setCount(next);
+                    draw(next);
+                    toast("素材已删除");
+                  } catch (err) {
+                    toastError(err, "删除失败");
+                  }
+                },
+                link: async (fileId, articleId) => {
+                  try {
+                    await api("materials-link", { articleId, id: fileId });
+                    const next = await api("materials-list", { account });
+                    if (stale()) return;
+                    draw(next);
+                  } catch (err) {
+                    toastError(err, "关联失败");
+                  }
+                },
+              },
+            ),
+          ),
+      },
     });
   };
 
-  $("#upload-reference").onclick = async () => {
-    if (!uploadTarget) return toast("请先创建一篇草稿再上传");
-    const b = $("#upload-reference");
-    b.disabled = true;
-    b.textContent = "上传中…";
-    try {
-      if (!(await persist())) return;
-      const list = await uploadProjectFiles(uploadTarget.id);
-      if (list) draw(await api("materials-list", { account }));
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      if (b.isConnected) {
-        b.disabled = false;
-        b.innerHTML = `${I.upload()} 上传文件`;
-      }
-    }
-  };
   try {
-    draw(await api("materials-list", { account }));
+    const list = await api("materials-list", { account });
+    if (stale()) return;
+    setCount(list);
+    if (tab === "files") await draw(list);
   } catch (e) {
-    toast(e.message);
+    if (stale()) return;
+    // 引擎报错的原文只进控制台，页面上只写「素材读取失败」和重试；
+    // 配图栏用不到素材列表，失败不打扰，切到素材栏时会在栏里看到
+    console.error(e);
+    if (tab !== "files") return;
+    $("#project-files").innerHTML = libraryNoticeHtml(
+      "素材读取失败" + userReason(e),
+      { retry: true },
+    );
+    $("[data-lib-retry]").onclick = () => rerender();
   }
-}
-/** 画廊：汇总当前账号草稿与已归档文章中嵌入的图片，按时间排序、可按文章筛选，可复制图片数据。 */
-function renderGallery() {
-  const all = galleryImages(state, account);
-  const titles = [];
-  for (const it of all)
-    for (const t of it.articles) if (!titles.includes(t)) titles.push(t);
-  if (galleryFilter && !titles.includes(galleryFilter)) galleryFilter = "";
-  const items = galleryFilter
-    ? all.filter((it) => it.articles.includes(galleryFilter))
-    : all;
-  $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">画廊</h1></div><div class="header-actions"><select id="gallery-filter" aria-label="按文章筛选图片"><option value="">全部图片</option>${titles.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select><span class="muted">共 ${items.length} 张图片</span></div></header><section class="dashboard"><div id="gallery-grid" class="gallery-grid">${galleryGridHTML(items)}</div></section>`;
-  $("#gallery-filter").value = galleryFilter;
-  $("#gallery-filter").onchange = (e) => {
-    galleryFilter = e.target.value;
-    renderGallery();
-  };
-  $$("#gallery-grid [data-gallery-copy]").forEach((b) => {
-    b.onclick = async () => {
-      const item = items[+b.dataset.galleryCopy];
-      if (!item) return;
-      b.disabled = true;
-      try {
-        const blob = await (await fetch(assetUrl(item.src))).blob();
-        await api("copy", {
-          text: `![图片](${item.src})`,
-          image: {
-            bytes: new Uint8Array(await blob.arrayBuffer()),
-            type: blob.type || "image/png",
-          },
-        });
-        toast("已复制图片");
-      } catch (e) {
-        toast(e.message || "复制失败");
-      } finally {
-        if (b.isConnected) b.disabled = false;
-      }
-    };
-  });
 }
 async function renderAccountDetail() {
   const a = account;
@@ -5335,13 +5088,12 @@ async function renderAccountDetail() {
     { id: "skills", title: "技能" },
   ];
   const shell = (body) => {
-    $("#main").innerHTML =
-      `<header><div class="header-lead account-detail-lead"><button type="button" class="ghost icon-btn" id="account-detail-back" title="账号列表" aria-label="返回账号列表">${I.chevronLeft({ size: 22 })}</button><h1 class="dashboard-tagline">${esc(acc.label)}</h1></div><div class="header-actions"><button type="button" class="danger" id="account-unregister">移除账号</button></div></header><section class="dashboard account-detail settings"><nav class="settings-tabs account-detail-tabs" role="tablist">${tabs
-        .map(
-          (t) =>
-            `<button type="button" role="tab" data-account-tab="${t.id}" aria-selected="${accountDetailTab === t.id}" class="${accountDetailTab === t.id ? "active" : ""}">${t.title}</button>`,
-        )
-        .join("")}</nav><div id="account-detail-body" class="settings-body">${body}</div></section>`;
+    $("#main").innerHTML = accountDetailShellHtml({
+      label: acc.label,
+      tabs,
+      activeTab: accountDetailTab,
+      body,
+    });
     $("#account-detail-back").onclick = async () => {
       if (saveProfileEditor && !(await saveProfileEditor())) return;
       page = "settings";
@@ -5360,7 +5112,7 @@ async function renderAccountDetail() {
         await applyAccountState(await api("account-unregister", { id: a }));
         toast("已移除账号");
       } catch (e) {
-        toast(e.message || "移除失败");
+        toastError(e, "移除失败");
       }
     };
     $$("[data-account-tab]").forEach((b) => {
@@ -5377,53 +5129,18 @@ async function renderAccountDetail() {
     });
   };
   if (accountDetailTab === "detail") {
-    const backup = state.backupPaths?.[a] || "";
-    const wx =
-      state.wechatAccounts?.[a] ||
-      (state.wechat?.appId || state.wechat?.appSecret ? state.wechat : {}) ||
-      {};
     const xMode = normalizeAccountMode(acc.mode) === "x";
-    const sections = [
-      settingsSection({
-        title: "基本信息",
-        control: settingsPanel(
-          `<div class="account-overview-top"><button type="button" class="account-avatar-btn account-avatar-lg" id="account-set-avatar" title="${acc.avatar ? "更换头像" : "添加头像"}" aria-label="为 ${esc(acc.label)} ${acc.avatar ? "更换头像" : "添加头像"}">${accountAvatarHtml(acc, "lg")}</button><div class="account-overview-info"><h2>${esc(acc.label)}</h2><div class="account-stat-meta"><span class="account-mode-tag">${esc(accountModeLabel(acc.mode))}</span><span>${acc.drafts ?? 0} 草稿</span><span>${acc.archives ?? 0} 归档</span><span>${acc.files ?? 0} 文件</span><span>${formatBytes(acc.bytes)}</span></div></div></div>`,
-        ),
+    shell(
+      accountDetailHtml({
+        acc,
+        xMode,
+        backup: state.backupPaths?.[a] || "",
+        wechat:
+          state.wechatAccounts?.[a] ||
+          (state.wechat?.appId || state.wechat?.appSecret ? state.wechat : {}) ||
+          {},
       }),
-      settingsSection({
-        title: "本地备份",
-        control: settingsPanel(
-          settingsField(
-            "备份路径",
-            `<span class="settings-path-row"><input type="text" value="${esc(backup)}" placeholder="未设置，同步时可选择" readonly><button type="button" id="account-pick-backup">${I.folder()} 选择</button>${backup ? `<button type="button" class="ghost" id="account-clear-backup">清除</button>` : ""}</span>`,
-          ),
-        ),
-      }),
-    ];
-    if (!xMode) {
-      sections.push(
-        settingsSection({
-          title: "微信公众号",
-          control: settingsPanel(
-            settingsField(
-              "AppID",
-              `<input id="wechat-appid" value="${esc(wx.appId || "")}" placeholder="wx…" autocomplete="off">`,
-            ) +
-              settingsField(
-                "AppSecret",
-                `<input id="wechat-secret" type="password" value="${esc(wx.appSecret || "")}" placeholder="密钥" autocomplete="off">`,
-              ) +
-              settingsField(
-                "默认作者",
-                `<input id="wechat-author" value="${esc(wx.author || "")}" placeholder="可选" autocomplete="off">`,
-              ) +
-              `<p class="settings-hint">每个账号独立配置，推送草稿时使用当前文章所属账号的凭证。</p>` +
-              `<div class="settings-panel-footer"><button type="button" id="wechat-test">测试连接</button><button type="button" class="primary" id="save-wechat">保存</button></div>`,
-          ),
-        }),
-      );
-    }
-    shell(sections.join(""));
+    );
     $("#account-set-avatar").onclick = () => pickAndSetAccountAvatar(a);
     $("#account-pick-backup").onclick = () => pickAccountBackupPath(a);
     if ($("#account-clear-backup"))
@@ -5434,7 +5151,7 @@ async function renderAccountDetail() {
           );
           toast("已清除默认备份路径");
         } catch (e) {
-          toast(e.message || "清除失败");
+          toastError(e, "清除失败");
         }
       };
     if (!xMode) {
@@ -5458,7 +5175,7 @@ async function renderAccountDetail() {
           await api("wechat-test-token", { account: a });
           toast("公众号凭证有效");
         } catch (e) {
-          toast(e.message || "连接失败");
+          toastError(e, "连接失败");
         }
       };
       $("#save-wechat").onclick = () => {
@@ -5487,34 +5204,7 @@ async function renderAccountDetail() {
     if (page !== "account" || account !== a || accountDetailTab !== "settings")
       return;
     const draw = () => {
-      const metricsCount = state.metrics.filter((r) => r["账号"] === a).length;
-      const body = model.definitions
-        .map((d) => {
-          let extra = "";
-          if (d.id === "learning") {
-            extra = `<p class="settings-hint">当前账号有 ${metricsCount} 篇归档数据。单篇波动不代表表达方式的因果效果。</p>`;
-          }
-          if (d.id === "examples" && model.legacy?.some((f) => f.editable)) {
-            extra =
-              `<details class="settings-legacy"><summary>查看旧 Profile 资料（只读）</summary><div class="material-cards">${model.legacy
-                .filter((f) => f.editable)
-                .map(
-                  (f) =>
-                    `<button type="button" class="material-card" data-model-legacy="${esc(f.path)}"><strong>${esc(f.path)}</strong></button>`,
-                )
-                .join("")}</div></details>`;
-          }
-          return settingsSection({
-            title: d.title,
-            control: settingsPanel(
-              `<textarea id="model-text-${d.id}" class="settings-model-text" rows="8" maxlength="${d.limit}">${esc(model.modules[d.id] || "")}</textarea>` +
-                extra +
-                `<div class="settings-panel-footer settings-panel-footer-split"><small class="settings-hint">${d.limit} 字以内</small><button type="button" class="primary" data-save-model="${d.id}">保存</button></div>`,
-            ),
-          });
-        })
-        .join("");
-      shell(body);
+      shell(accountModelHtml({ model, metricsCount: state.metrics.filter((r) => r["账号"] === a).length }));
       const collectModules = () => {
         const next = { ...model.modules };
         let changed = false;
@@ -5538,7 +5228,7 @@ async function renderAccountDetail() {
           toast("当前设定已保存，上一版已留存");
           return true;
         } catch (e) {
-          toast(e.message);
+          toastError(e, "保存失败");
           return false;
         }
       };
@@ -5561,38 +5251,13 @@ async function renderAccountDetail() {
     };
     draw();
   } catch (e) {
-    toast(e.message);
+    toastError(e, "加载失败");
   }
 }
 function renderCalendar(rows) {
-  const local = new Date(),
-    today = [
-      local.getFullYear(),
-      String(local.getMonth() + 1).padStart(2, "0"),
-      String(local.getDate()).padStart(2, "0"),
-    ].join("-");
-  const years = [
-    ...new Set([
-      local.getFullYear(),
-      ...rows
-        .map((r) => validDate(r["日期"]))
-        .filter(Boolean)
-        .map((d) => +d.slice(0, 4)),
-    ]),
-  ].sort((a, b) => b - a);
-  const c = calendar(rows, heatmapYear, today);
   const node = $("#publishing-calendar");
   if (!node) return;
-  /** 生成热力格悬停提示：日期、篇数与当日文章标题 */
-  const heatTip = (d) => {
-    const head = `${d.date}${d.date === today ? " · 今天" : ""} · ${d.count} 篇${d.future ? "（未来日期）" : ""}`;
-    return d.titles.length ? head + "\n" + d.titles.join("\n") : head;
-  };
-  const summary = publishSummary(rows, today);
-  const summaryText = summary
-    ? `您已写作 ${summary.writingDays} 天，共发布 ${summary.published} 篇，平均 ${summary.avgDays} 天发布一篇，上一次更新是在 ${summary.daysSinceLast} 天前`
-    : "暂无有效发布记录";
-  node.innerHTML = `<div class="row"><h3>发布热力图</h3><select id="heatmap-year" aria-label="热力图年份">${years.map((y) => `<option ${y === heatmapYear ? "selected" : ""}>${y}</option>`).join("")}</select></div><p>${summaryText}</p><div class="heatmap-scroll"><div class="heatmap-grid" role="group" aria-label="每日发布数量">${"<span></span>".repeat(c.offset)}${c.days.map((d) => `<button class="heatmap-day level-${Math.min(d.count, 4)} ${d.future ? "future" : ""} ${d.date === today ? "is-today" : ""}" ${d.date === today ? 'aria-current="date"' : ""} data-heat-date="${d.date}" title="${esc(heatTip(d))}" aria-label="${esc(heatTip(d).replace(/\n/g, "，"))}"></button>`).join("")}</div></div>`;
+  node.innerHTML = heatmapHtml(rows, { year: heatmapYear, today: localDate() });
   $("#heatmap-year").onchange = (e) => {
     heatmapYear = +e.target.value;
     renderCalendar(rows);
@@ -5698,7 +5363,7 @@ async function checkForAppUpdate(opts = {}) {
     }
     return info;
   } catch (e) {
-    if (opts.manual) toast(e.message || "检测更新失败");
+    if (opts.manual) toastError(e, "检测更新失败");
     return null;
   }
 }
@@ -5716,7 +5381,7 @@ async function installAppUpdate() {
     toast("正在重启以完成安装…", { sticky: true });
   } catch (e) {
     hideToast();
-    toast(e.message || "更新失败");
+    toastError(e, "更新失败");
   } finally {
     stop();
   }

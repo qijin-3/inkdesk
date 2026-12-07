@@ -5,19 +5,6 @@ const { _electron: electron } = require("@playwright/test"),
   path = require("node:path");
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ink-review-"));
-  const src = fs.mkdtempSync(path.join(os.tmpdir(), "ink-source-"));
-  fs.writeFileSync(
-    path.join(src, "pic.png"),
-    Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-      "base64",
-    ),
-  );
-  fs.writeFileSync(path.join(src, "article.md"), "正文\n![[pic.png]]");
-  fs.writeFileSync(
-    path.join(dir, "workspace.json"),
-    JSON.stringify({ source: src }),
-  );
   const vaultRoot=path.join(dir,"Content_OS");
   for(const sub of ["00_Profile","01_Topics","02_Drafts","03_Archive"]) fs.mkdirSync(path.join(vaultRoot,"Demo_AI",sub),{recursive:true});
   const env = { ...process.env, INKDESK_DATA: dir, INKDESK_VAULT:vaultRoot };
@@ -50,21 +37,29 @@ const { _electron: electron } = require("@playwright/test"),
     await w.waitForTimeout(300);
     await w.locator("#accept").click();
     assert.match(await w.locator(".paper .tiptap").textContent(), /自然/);
+    // 建议挂起时编辑器换成评审视图：不能打字，只有接受 / 拒绝；处理完编辑器回来
     await w.locator("#agent-output").click();
     await w.locator('#agent-mode-menu [data-value="edit"]').click();
     await w.locator("#composer-input").click();
     await w.keyboard.type("继续改");
     await w.locator("#send").click();
-    await w.waitForTimeout(300);
     await w.locator("#accept").waitFor();
-    await w.locator(".paper .tiptap").fill("用户刚刚改过的新正文");
-    await w.locator("#accept").click();
-    assert.match(await w.locator(".paper .tiptap").textContent(), /用户刚刚/);
-    console.log("PASS: proposal reject/accept, stale proposal protection.");
+    assert.equal(
+      await w.locator("#editor").isVisible(),
+      false,
+      "评审时编辑器让位给评审视图",
+    );
+    await w.locator("#reject").click();
+    await w.waitForFunction(
+      () => !!document.querySelector("#editor")?.offsetHeight,
+    );
+    assert.match(await w.locator(".paper .tiptap").textContent(), /自然/);
+    console.log(
+      "PASS review-ui: proposal reject/accept, review view replaces the editor while pending",
+    );
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(src, { recursive: true, force: true });
   }
 })().catch((e) => {
   console.error(e);
