@@ -1,7 +1,7 @@
 {
   "name": "inkdesk",
   "productName": "Aster*",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Aster* — local writing desk for Content OS",
   "main": "main.cjs",
   "scripts": {
