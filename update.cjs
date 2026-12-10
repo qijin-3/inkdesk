@@ -232,16 +232,68 @@ function assetDownloadUrl(asset) {
 }
 
 /**
+ * 响应头的取值：同一个字段可能出现多次，这时拿到的是数组。
+ * @param {Record<string, any>} headers
+ * @param {string} name 小写的字段名
+ */
+function headerValue(headers, name) {
+  const v = headers?.[name];
+  return Array.isArray(v) ? String(v[0] ?? "") : String(v ?? "");
+}
+
+/**
+ * 是不是被 GitHub 限流了。未登录的请求按出口 IP 计数（每小时 60 次），超限回 403 或 429，
+ * 并带 x-ratelimit-remaining: 0；二级限流另带 retry-after。走共用代理出口时，别人的请求也会用掉这份配额。
+ * @param {{ status: number, headers: Record<string, any>, json?: any }} res
+ */
+function isRateLimited(res) {
+  if (res.status === 429) return true;
+  if (res.status !== 403) return false;
+  return (
+    headerValue(res.headers, "x-ratelimit-remaining") === "0" ||
+    headerValue(res.headers, "retry-after") !== "" ||
+    /rate limit/i.test(String(res.json?.message || ""))
+  );
+}
+
+/**
+ * 被限流时给用户看的说明：什么时候可以再试，以及现在就能走的另一条路（设置里的「发布页」按钮）。
+ * @param {{ status: number, headers: Record<string, any>, json?: any }} res
+ */
+function rateLimitMessage(res) {
+  const waitSeconds = Number(headerValue(res.headers, "retry-after"));
+  const resetAt = Number(headerValue(res.headers, "x-ratelimit-reset")) * 1000;
+  let when = "过一会儿";
+  if (waitSeconds > 0) when = ` ${Math.ceil(waitSeconds / 60)} 分钟后`;
+  else if (resetAt > Date.now())
+    when =
+      "在 " +
+      new Date(resetAt).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }) +
+      " 后";
+  return `请求被 GitHub 暂时限制，请${when}再试，或到「发布页」手动下载`;
+}
+
+/**
  * 检测是否有新版本。
+ * 这里抛出的报错都以中文开头：页面端只把这样的报错当作应用自己写的说明显示出来（ui/dom.js 的 userReason）。
  */
 async function checkForUpdate() {
   const current = app.getVersion();
   const res = await fetchBuffer(RELEASES_API);
-  if (res.status === 401 || res.status === 403) {
-    throw Error("无法读取 GitHub Release，请确认仓库为公开。");
+  // 私有仓库不带凭证时回的是 404，不会落到这里；403 / 429 实际只会是限流
+  if (isRateLimited(res)) throw Error(rateLimitMessage(res));
+  if (res.status === 401 || res.status === 403 || res.status === 429) {
+    throw Error(
+      "请求被 GitHub 拒绝，请稍后再试，或到「发布页」手动下载",
+    );
   }
   if (res.status === 404) {
-    throw Error("尚未发布 GitHub Release，或仓库地址不正确。");
+    throw Error(
+      "找不到 GitHub Release：还没有发布过版本，或仓库地址不对，或仓库不是公开的。",
+    );
   }
   if (res.status < 200 || res.status >= 300) {
     throw Error(`检测更新失败（HTTP ${res.status}）`);
@@ -251,7 +303,7 @@ async function checkForUpdate() {
     /^v/i,
     "",
   );
-  if (!latest) throw Error("Release 缺少版本号");
+  if (!latest) throw Error("发布记录缺少版本号");
   const asset = pickMacAsset(release);
   const available = cmpVersion(latest, current) > 0;
   return {
