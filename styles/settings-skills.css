@@ -239,6 +239,10 @@ nav span {
 .list-head button:hover {
   color: #111111;
 }
+/* 上面的 display 会盖掉浏览器对 hidden 的默认隐藏（全部账号时不显示新建文件夹） */
+.list-head button[hidden] {
+  display: none;
+}
 .docs {
   overflow: auto;
   flex: 1;
@@ -326,6 +330,29 @@ nav span {
   color: #999999;
   font-size: 10px;
   margin-top: 7px;
+}
+/* 全部账号范围的草稿：标题前多一格账号头像，日期对齐在头像右边 */
+.doc.has-account {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+}
+.doc.has-account small {
+  grid-column: 2;
+}
+/* 选择器带上 .doc：上面的「.doc span」会把头像这一格和里面的首字压成整行 */
+.doc .doc-account {
+  display: inline-flex;
+  overflow: hidden;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #e8e8e8;
+}
+.doc .doc-account .account-avatar-fallback {
+  display: inline-flex;
+  font-size: 11px;
 }
 .doc.selected {
   background: #ffffff;

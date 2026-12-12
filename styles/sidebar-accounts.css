@@ -119,6 +119,50 @@
   width: 56px;
   height: 56px;
 }
+/* 「总览」块 = 全部账号，排在头像最左；选中时和头像一样带蓝点，底色变白 */
+.account-all-btn {
+  margin-right: 6px;
+  color: #444444;
+}
+.account-all-btn.active {
+  background: #ffffff;
+  color: #111111;
+}
+/* 选账号的弹窗（全部账号范围下新建文章、记下灵感前先选一个） */
+.account-pick-dialog {
+  width: min(340px, 92vw);
+}
+.account-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 14px;
+}
+.account-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  color: #111111;
+}
+.account-pick-item:hover {
+  background: #e8e8e8;
+}
+/* 头像那一格（有图是 img，没图是首字 span） */
+.account-pick-item > :first-child {
+  flex: 0 0 auto;
+  display: inline-flex;
+  overflow: hidden;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #e0e0e0;
+}
 .account-empty {
   margin: 0;
   font-size: 11px;

@@ -61,7 +61,7 @@ test("resolveWechatImageSrc 非法输入给 null", () => {
   assert.equal(Wechat.resolveWechatImageSrc(c, "notaurl"), null);
 });
 
-test("pushWechatDraft 超 2 万字符时错误带上当前长度", async () => {
+test("pushWechatDraft 超 2 万字符时错误带上当前长度", async (t) => {
   const wechatMp = require("../wechat-mp.cjs");
   const orig = {
     getAccessToken: wechatMp.getAccessToken,
@@ -69,6 +69,8 @@ test("pushWechatDraft 超 2 万字符时错误带上当前长度", async () => {
     uploadPermanentImage: wechatMp.uploadPermanentImage,
     addDraft: wechatMp.addDraft,
   };
+  // 断言失败也要把替身换回去，否则会连累后面的测试
+  t.after(() => Object.assign(wechatMp, orig));
   wechatMp.getAccessToken = async () => "tok";
   wechatMp.uploadContentImage = async () => "https://mmbiz.qpic.cn/x/0";
   wechatMp.uploadPermanentImage = async () => "thumb";
@@ -78,10 +80,9 @@ test("pushWechatDraft 超 2 万字符时错误带上当前长度", async () => {
   });
   const html = `<p>${"字".repeat(20001)}</p>`;
   await assert.rejects(
-    () => Wechat.pushWechatDraft(c, { title: "t", html }),
+    () => Wechat.pushWechatDraft(c, { title: "t", htmls: [html] }),
     /正文 HTML 超过 2 万字符（当前 200\d{2}）/,
   );
-  Object.assign(wechatMp, orig);
 });
 
 test("pushWechatDraft 上传块图后正文不含 data URL 且低于长度上限", async () => {
@@ -126,7 +127,7 @@ test("pushWechatDraft 上传块图后正文不含 data URL 且低于长度上限
           coverPath,
         },
       }),
-      { title: "t", html },
+      { title: "t", htmls: [html] },
     );
     assert.equal(uploaded, 3);
     assert.equal(result.imageCount, 3);
@@ -289,7 +290,7 @@ function stubPush(dir) {
   const orig = Object.fromEntries(
     Object.keys(wechatMp).map((k) => [k, wechatMp[k]]),
   );
-  const calls = { token: 0, gif: [], image: [], draft: null };
+  const calls = { token: 0, gif: [], image: [], drafts: [] };
   const coverPath = path.join(dir, "cover.png");
   fs.writeFileSync(coverPath, Buffer.from("cover"));
   wechatMp.getAccessToken = async () => {
@@ -310,8 +311,8 @@ function stubPush(dir) {
     name: "cover.png",
   });
   wechatMp.addDraft = async (_t, article) => {
-    calls.draft = article;
-    return "mid";
+    calls.drafts.push(article);
+    return `mid-${calls.drafts.length}`;
   };
   return {
     calls,
@@ -333,13 +334,13 @@ test("pushWechatDraft：动图走永久素材接口并计入 gifCount，其他�
     fs.writeFileSync(path.join(dir, "one.gif"), Buffer.from("GIF-ONE"));
     const png = "data:image/png;base64," + Buffer.from("PNG").toString("base64");
     const html = `<p><img src="inkasset://vault/one.gif"><img src="${png}"></p>`;
-    const result = await Wechat.pushWechatDraft(s.core, { title: "t", html });
+    const result = await Wechat.pushWechatDraft(s.core, { title: "t", htmls: [html] });
     assert.deepEqual(s.calls.gif, [["GIF-ONE", "one.gif"]]);
     assert.deepEqual(s.calls.image, [["PNG", "block.png"]]);
     assert.equal(result.imageCount, 2);
     assert.equal(result.gifCount, 1);
     assert.equal(
-      s.calls.draft.content,
+      s.calls.drafts[0].content,
       '<p><img src="https://mmbiz.qpic.cn/gif/1"><img src="https://mmbiz.qpic.cn/img/1"></p>',
     );
   } finally {
@@ -358,13 +359,13 @@ test("pushWechatDraft：遇到超过 10 MB 的动图时整次推送失败，不�
     const html =
       '<p><img src="inkasset://vault/ok.gif"><img src="inkasset://vault/over.gif"></p>';
     await assert.rejects(
-      () => Wechat.pushWechatDraft(s.core, { title: "t", html }),
+      () => Wechat.pushWechatDraft(s.core, { title: "t", htmls: [html] }),
       /正文里的动图超过 10 MB，请压缩后重新插入/,
     );
     assert.deepEqual(s.calls.gif, [], "先读完所有图片，超限就不开始上传");
     assert.deepEqual(s.calls.image, []);
     assert.equal(s.calls.token, 0, "连取访问凭证的请求都不发");
-    assert.equal(s.calls.draft, null);
+    assert.deepEqual(s.calls.drafts, []);
   } finally {
     s.restore();
   }
@@ -385,7 +386,7 @@ test("pushWechatDraft：动图上传失败时退回静态图，推送照常完�
     fs.writeFileSync(path.join(dir, "one.gif"), Buffer.from("GIF-ONE"));
     const png = "data:image/png;base64," + Buffer.from("PNG").toString("base64");
     const html = `<p><img src="inkasset://vault/one.gif"><img src="${png}"></p>`;
-    const result = await Wechat.pushWechatDraft(s.core, { title: "t", html });
+    const result = await Wechat.pushWechatDraft(s.core, { title: "t", htmls: [html] });
     // 这张动图不到 1 MB：退回后原样走正文图片接口，和 0.3.3 的做法相同
     assert.deepEqual(s.calls.image, [
       ["GIF-ONE", "one.gif"],
@@ -394,10 +395,146 @@ test("pushWechatDraft：动图上传失败时退回静态图，推送照常完�
     assert.equal(result.imageCount, 2);
     assert.equal(result.gifCount, 0);
     assert.equal(result.gifFailed, 1);
-    assert.ok(s.calls.draft, "草稿照常创建");
+    assert.equal(s.calls.drafts.length, 1, "草稿照常创建");
     assert.ok(logged.some((line) => /45001/.test(line)), "原因写进日志");
   } finally {
     console.error = prevError;
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：长文分成的两篇各成一条独立草稿，顺序、篇名、摘要、封面都对", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  const wechatMp = require("../wechat-mp.cjs");
+  const stubCover = wechatMp.uploadPermanentImage;
+  let covers = 0;
+  wechatMp.uploadPermanentImage = async (...a) => {
+    covers++;
+    return stubCover(...a);
+  };
+  try {
+    const png = "data:image/png;base64," + Buffer.from("PNG").toString("base64");
+    const result = await Wechat.pushWechatDraft(s.core, {
+      title: "长文",
+      digest: "用户写的摘要",
+      htmls: [`<p>第一篇<img src="${png}"></p>`, `<p>第二篇<img src="${png}"></p>`],
+    });
+    assert.deepEqual(
+      s.calls.drafts.map((d) => d.title),
+      ["长文（一）", "长文（二）"],
+    );
+    // 第一篇用用户写的摘要，其余各篇取自己的正文
+    assert.equal(s.calls.drafts[0].digest, "用户写的摘要");
+    assert.equal(s.calls.drafts[1].digest, "第二篇");
+    assert.deepEqual(
+      s.calls.drafts.map((d) => d.thumb_media_id),
+      ["thumb", "thumb"],
+    );
+    assert.equal(covers, 1, "封面只上传一次");
+    assert.equal(s.calls.image.length, 1, "同一张图只上传一次");
+    for (const d of s.calls.drafts)
+      assert.match(d.content, /mmbiz\.qpic\.cn\/img\/1/);
+    assert.deepEqual(result.media_ids, ["mid-1", "mid-2"]);
+    assert.equal(result.partCount, 2);
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：正好 2 万字符也超，微信要求的是少于 2 万", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  try {
+    const html = `<p>${"字".repeat(19993)}</p>`;
+    assert.equal(html.length, 20000);
+    await assert.rejects(
+      () => Wechat.pushWechatDraft(s.core, { title: "t", htmls: [html] }),
+      /正文 HTML 超过 2 万字符（当前 20000）/,
+    );
+    assert.deepEqual(s.calls.drafts, []);
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：上传后某一篇超过 2 万字符时报第几篇", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  try {
+    await assert.rejects(
+      () =>
+        Wechat.pushWechatDraft(s.core, {
+          title: "t",
+          htmls: ["<p>短</p>", `<p>${"字".repeat(20010)}</p>`],
+        }),
+      /第 2 篇正文 HTML 超过 2 万字符（当前 200\d{2}）/,
+    );
+    assert.deepEqual(s.calls.drafts, [], "长度不对就不建草稿");
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：分篇超过 8 篇时不发任何请求", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  try {
+    await assert.rejects(
+      () =>
+        Wechat.pushWechatDraft(s.core, {
+          title: "t",
+          htmls: Array.from({ length: 9 }, () => "<p>字</p>"),
+        }),
+      /正文太长，最多分成 8 篇，请拆开后分两次推送/,
+    );
+    assert.equal(s.calls.token, 0);
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：第二条草稿没建成时说清第一条已在草稿箱里", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  const wechatMp = require("../wechat-mp.cjs");
+  const stubDraft = wechatMp.addDraft;
+  wechatMp.addDraft = async (...a) => {
+    if (s.calls.drafts.length === 1)
+      throw Error("微信接口错误 45009：api freq out of limit");
+    return stubDraft(...a);
+  };
+  try {
+    await assert.rejects(
+      () =>
+        Wechat.pushWechatDraft(s.core, {
+          title: "长文",
+          htmls: ["<p>一</p>", "<p>二</p>"],
+        }),
+      /第 2 条草稿没建成（微信接口错误 45009：api freq out of limit）；第 1 条已在草稿箱里，再推之前请先删掉它/,
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("pushWechatDraft：没有正文时报正文为空", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  try {
+    for (const payload of [{ title: "t" }, { title: "t", htmls: [] }])
+      await assert.rejects(
+        () => Wechat.pushWechatDraft(s.core, payload),
+        /正文为空/,
+      );
+    assert.equal(s.calls.token, 0);
+  } finally {
     s.restore();
   }
 });

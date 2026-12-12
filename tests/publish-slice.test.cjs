@@ -114,4 +114,18 @@ test("pushedDraftMessage：上传了图片带数量，其中有动图再点明",
     pushedDraftMessage({ title: "标题", imageCount: 3, gifCount: 2, gifFailed: 1 }),
     "已推送到草稿箱「标题」（上传 3 张图，其中 2 张动图，1 张上传失败、已改为静态图）",
   );
+  // 长文分成多条草稿时点明条数
+  assert.equal(
+    pushedDraftMessage({ title: "标题", partCount: 2, imageCount: 10 }),
+    "已推送到草稿箱「标题（一）」等 2 条草稿（上传 10 张图）",
+  );
+  assert.equal(
+    pushedDraftMessage({ title: "标题", partCount: 3 }),
+    "已推送到草稿箱「标题（一）」等 3 条草稿",
+  );
+  // 篇名超过 32 个字时和草稿箱里的篇名一致：截短原标题再加序号
+  assert.equal(
+    pushedDraftMessage({ title: "字".repeat(40), partCount: 2 }),
+    "已推送到草稿箱「" + "字".repeat(29) + "（一）」等 2 条草稿",
+  );
 });

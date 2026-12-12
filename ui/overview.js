@@ -29,29 +29,30 @@ function rowHtml(r, kind, accounts) {
 }
 
 /**
- * 总览页 HTML（页头 + 账号卡 + 两张列表）。纯字符串，事件在 mountOverview 绑定。
+ * 全部账号的仪表盘（原总览页的内容）：仪表盘的页眉 + 账号卡 + 两张列表。纯字符串，事件在 bindOverview 绑。
  * @param {object} model overviewModel() 的结果
  * @param {Array<object>} accounts state.accounts
  */
 export function overviewHtml(model, accounts) {
+  // 页眉和单个账号的仪表盘一致（口号 + 刷新），不带「更新数据」：导入数据属于某个账号
+  const header = `<header><div class="header-lead"><h1 class="dashboard-tagline">让每一次表达，都有回响。</h1></div><div class="header-actions"><button type="button" id="refresh-dashboard" class="ghost icon-btn" title="从磁盘同步本地数据" aria-label="刷新">${I.refresh({ size: 18 })}</button></div></header>`;
   if (!model.accounts.length)
-    return `<header><div class="header-lead"><h1 class="dashboard-tagline">总览</h1></div></header><section class="dashboard ov-page"><p class="cal-empty">请在设置中添加账号</p></section>`;
+    return `${header}<section class="dashboard ov-page"><p class="cal-empty">请在设置中添加账号</p></section>`;
   const upcoming = model.upcoming.length
     ? model.upcoming.map((r) => rowHtml(r, "draft", accounts)).join("")
     : '<p class="cal-empty">接下来 14 天没有计划发布的草稿</p>';
   const recent = model.recent.length
     ? model.recent.map((r) => rowHtml(r, "published", accounts)).join("")
     : '<p class="cal-empty">还没有发布记录</p>';
-  return `<header><div class="header-lead"><h1 class="dashboard-tagline">总览</h1></div></header><section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">接下来 14 天<span class="cal-count">${fmtCount(model.upcoming.length)} 篇计划</span><button type="button" class="ghost" data-cal-board>查看排期看板</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">最近发布</h3>${recent}</div></div></section>`;
+  return `${header}<section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">接下来 14 天<span class="cal-count">${fmtCount(model.upcoming.length)} 篇计划</span><button type="button" class="ghost" data-cal-board>查看排期看板</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">最近发布</h3>${recent}</div></div></section>`;
 }
 
 /**
- * 挂载总览页。
+ * 绑定全部账号仪表盘上的点击。
  * @param {HTMLElement} root #main
- * @param {{ model: object, accounts: Array<object>, on: object }} deps
+ * @param {{ account: (id: string) => void, board: () => void, openDraft: (id: string) => void, openPublished: (rel: string) => void }} on
  */
-export function mountOverview(root, { model, accounts, on }) {
-  root.innerHTML = overviewHtml(model, accounts);
+export function bindOverview(root, on) {
   root.onclick = (e) => {
     const el = e.target.closest(
       "[data-cal-account], [data-cal-draft], [data-cal-published], [data-cal-board]",

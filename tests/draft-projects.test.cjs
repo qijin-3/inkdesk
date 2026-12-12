@@ -118,3 +118,35 @@ test("draftsSidebarHtml 字数带千分位；旧占位标题显示为「未命�
   assert.match(html, /<span>未命名草稿<\/span><small>[^<]*26,947 字<\/small>/);
   assert.match(html, /<span>新草稿<\/span><small>3 字<\/small>/);
 });
+
+test("draftsSidebarHtml flat：不按文件夹分组，每条带账号头像；空列表仍是空态", () => {
+  // 兼容写法：草稿记的是 Demo_AI，账号列表里是 AI
+  const accounts = [{ id: "A", label: "甲" }, { id: "AI", label: "乙" }];
+  const html = mod.draftsSidebarHtml(
+    [
+      {
+        id: "d2",
+        title: "乙的",
+        account: "Demo_AI",
+        path: "B/02_Drafts/系列/b.md",
+        body: "一二三",
+        updated: "2026-12-04T00:00:00.000Z",
+      },
+      { id: "d1", title: "甲的", account: "A", path: "A/02_Drafts/系列/a.md", body: "一二" },
+    ],
+    "d1",
+    { closed: "<i/>", open: "<o/>" },
+    { flat: true, accounts },
+  );
+  assert.doesNotMatch(html, /docs-project|data-toggle-project/);
+  assert.match(
+    html,
+    /^<button type="button" class="doc has-account" draggable="true" data-id="d2"><span class="doc-account"><span class="account-avatar-fallback " aria-hidden="true">乙<\/span><\/span>/,
+    "保持传入的顺序，不重排",
+  );
+  assert.match(html, /class="doc has-account selected" draggable="true" data-id="d1"><span class="doc-account"><span class="account-avatar-fallback " aria-hidden="true">甲/);
+  assert.equal(
+    mod.draftsSidebarHtml([], null, { closed: "<i/>", open: "<o/>" }, { flat: true }),
+    '<p class="muted">从一个想法开始。</p>',
+  );
+});

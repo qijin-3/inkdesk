@@ -1,4 +1,5 @@
 import { $, esc } from "./dom.js";
+import { accountAvatarHtml } from "./accounts.js";
 
 /**
  * Electron 无 window.prompt，用本地弹窗收集单行文本。
@@ -157,6 +158,43 @@ export function askAccountMode() {
         done(null);
       }
     });
+  });
+}
+
+/**
+ * 选一个账号：全部账号范围下，必须落到某个账号的操作（新建文章、记下灵感）先问一句。
+ * 点某个账号返回它的 id；取消、点遮罩、Escape 返回 null。
+ * @param {string} title
+ * @param {Array<{ id: string, label: string, avatar?: string }>} accounts
+ * @returns {Promise<string|null>}
+ */
+export function askAccount(title, accounts) {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-pick-dialog"><h2>${esc(title)}</h2><div class="account-pick-list">${accounts
+      .map(
+        (a) =>
+          `<button type="button" class="account-pick-item" data-pick-account="${esc(a.id)}">${accountAvatarHtml(a)}<span>${esc(a.label)}</span></button>`,
+      )
+      .join("")}</div></div>`;
+    document.body.append(m);
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    m.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick-account]");
+      if (b) return done(b.dataset.pickAccount);
+      if (e.target === m) done(null);
+    });
+    m.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    m.querySelector("[data-pick-account]")?.focus();
   });
 }
 

@@ -43,6 +43,7 @@ export function showContextMenu(x, y, items) {
 
 /**
  * 锚点式浮层菜单（新代码优先用这个；老调用逐步迁移）。
+ * 弹在锚点下方，下方放不下时弹到上方；页面滚动时跟着锚点走。
  */
 export function openMenu(anchor, html, { width = 280, onClose } = {}) {
   closeMenu();
@@ -51,25 +52,44 @@ export function openMenu(anchor, html, { width = 280, onClose } = {}) {
   el.style.cssText = `position:fixed;z-index:900;min-width:${width}px;max-width:min(${width + 80}px,92vw);max-height:min(70vh,560px);overflow:auto`;
   el.innerHTML = html;
   document.body.appendChild(el);
-  const r = anchor.getBoundingClientRect();
-  let left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
-  let top = r.bottom + 6;
-  if (top + 200 > window.innerHeight - 12) top = Math.max(8, r.top - 208);
-  el.style.left = left + "px";
-  el.style.top = top + "px";
+  /** 按锚点当前位置摆放：下方放不下就弹到锚点上方，上方也放不下就贴着窗口底边 */
+  const place = () => {
+    raf = 0;
+    const r = anchor.getBoundingClientRect();
+    const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
+    let top = r.bottom + 6;
+    const height = el.getBoundingClientRect().height;
+    if (top + height > window.innerHeight - 12)
+      top = Math.max(8, r.top - height - 6, window.innerHeight - 12 - height);
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  };
   const close = (e) => {
-    if (e && (e.target === anchor || el.contains(e.target))) return;
+    // 点在锚点（或锚点里面）不在这里关：开和关都交给锚点自己的点击处理
+    if (e && (anchor.contains(e.target) || el.contains(e.target))) return;
     destroy();
   };
+  // 滚动（页面或里面任何容器）时跟着锚点重新摆放，一帧最多摆一次
+  let raf = 0;
+  const follow = () => {
+    if (!raf) raf = requestAnimationFrame(place);
+  };
   const destroy = () => {
+    // 已经关过就不再收尾：否则 onClose 会在以后每次 closeMenu() 时被再叫一遍
+    if (openMenu.close !== destroy) return;
+    openMenu.close = null;
     el.remove();
+    cancelAnimationFrame(raf);
     window.removeEventListener("click", close, true);
-    window.removeEventListener("resize", destroy);
+    window.removeEventListener("resize", follow);
+    window.removeEventListener("scroll", follow, true);
     openMenu._el = null;
     onClose?.();
   };
+  place();
   window.addEventListener("click", close, true);
-  window.addEventListener("resize", destroy);
+  window.addEventListener("resize", follow);
+  window.addEventListener("scroll", follow, true);
   openMenu._el = el;
   openMenu.close = destroy;
   return el;

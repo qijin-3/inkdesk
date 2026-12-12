@@ -78,7 +78,9 @@ export function setSegCount(button, n) {
 /**
  * 素材库页面骨架：标题栏（两栏切换 + 按文章筛选 + 上传）和当前栏的空容器。纯字符串，事件由 renderer 绑定。
  * 配图栏按有图的文章筛选，素材栏按草稿筛选。
- * @param {{ tab: "images"|"files", images: Array<{ articles: string[] }>, drafts: Array<{ id: string, title: string }>, imageFilter: string, fileFilter: string, fileCount: number|null, hasUploadTarget: boolean }} a
+ * @param {{ tab: "images"|"files", images: Array<{ articles: string[] }>, drafts: Array<{ id: string, title: string, accountName?: string }>, imageFilter: string, fileFilter: string, fileCount: number|null, hasUploadTarget: boolean }} a
+ *   drafts 的 accountName（账号展示名）只在全部账号范围传：下拉里显示「账号 · 标题」。
+ *   不能叫 account：草稿自己的 account 是所属账号的 id，账号范围下也有，会误显示
  */
 export function libraryHtml({
   tab,
@@ -97,7 +99,10 @@ export function libraryHtml({
     `<button type="button" class="${tab === key ? "active" : ""}" data-lib-tab="${key}" aria-pressed="${tab === key}">${label}${segCountHtml(n)}</button>`;
   const options = isImages
     ? [["", "全部配图"], ...titles.map((t) => [t, t])]
-    : [["all", "全部素材"], ...drafts.map((d) => [d.id, d.title])];
+    : [
+        ["all", "全部素材"],
+        ...drafts.map((d) => [d.id, d.accountName ? `${d.accountName} · ${d.title}` : d.title]),
+      ];
   const value = isImages ? imageFilter : fileFilter;
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">素材库</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="素材库分栏">${seg("images", "配图", images.length)}${seg("files", "素材", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "按文章筛选配图" : "按文章筛选素材"}">${options.map(([v, label], i) => `<option value="${esc(v)}"${i > 0 && v === value ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} 上传素材</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
 }

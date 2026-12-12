@@ -3,6 +3,11 @@ const path = require("node:path");
 const wechatMp = require("../wechat-mp.cjs");
 const wechatImage = require("../wechat-image.cjs");
 const { GIF_MAX_BYTES } = require("../vault.cjs");
+const {
+  WECHAT_ARTICLES_MAX,
+  WECHAT_CONTENT_MAX_CHARS,
+  wechatPartTitle,
+} = require("../wechat-limit.cjs");
 
 /**
  * 对外暴露的各账号公众号配置快照。
@@ -36,18 +41,28 @@ async function testWechatToken(core, payload = {}) {
 }
 
 /**
- * 将排版 HTML 推送到公众号草稿箱：上传正文图与封面，再 draft/add。
- * @param {{ account?: string, title: string, author?: string, digest?: string, html: string, coverPath?: string }} payload
+ * 把排版 HTML 推送到公众号草稿箱：上传正文图与封面，再逐篇 draft/add。
+ * 长文由页面侧分成多篇（htmls），每篇各成一条独立的草稿，从第一篇起按顺序建。
+ * @param {{ account?: string, title: string, author?: string, digest?: string, htmls: string[], coverPath?: string }} payload
  */
 async function pushWechatDraft(core, payload) {
   const cfg = wechatConfig(core, payload?.account);
-  let html = String(payload.html || "");
-  if (!html.trim()) throw Error("正文为空");
+  let htmls = Array.isArray(payload?.htmls)
+    ? payload.htmls.map((h) => String(h || ""))
+    : [];
+  if (!htmls.length || htmls.some((h) => !h.trim())) throw Error("正文为空");
+  if (htmls.length > WECHAT_ARTICLES_MAX)
+    throw Error(
+      `正文太长，最多分成 ${WECHAT_ARTICLES_MAX} 篇，请拆开后分两次推送`,
+    );
 
+  // 各篇的图片合并去重，每张只上传一次
   const srcs = [
     ...new Set(
-      [...html.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(
-        (m) => m[1],
+      htmls.flatMap((html) =>
+        [...html.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(
+          (m) => m[1],
+        ),
       ),
     ),
   ];
@@ -68,7 +83,7 @@ async function pushWechatDraft(core, payload) {
   for (const { src, loaded } of images) {
     if (!loaded) {
       // 去掉无法解析的 src，避免残留超长 data URL
-      html = html.split(src).join("");
+      htmls = htmls.map((html) => html.split(src).join(""));
       continue;
     }
     let url;
@@ -93,17 +108,21 @@ async function pushWechatDraft(core, payload) {
         gifFailed++;
       }
     }
-    html = html.split(src).join(url);
+    htmls = htmls.map((html) => html.split(src).join(url));
     if (loaded.filePath) uploadedFiles.push(loaded.filePath);
     else blockImageCount++;
   }
   // 去掉上传失败留下的空 img
-  html = html.replace(/<img\b[^>]*\bsrc=["']\s*["'][^>]*>/gi, "");
-
-  if (html.length > 20000)
-    throw Error(
-      `正文 HTML 超过 2 万字符（当前 ${html.length}），请精简后再推送`,
-    );
+  htmls = htmls.map((html) =>
+    html.replace(/<img\b[^>]*\bsrc=["']\s*["'][^>]*>/gi, ""),
+  );
+  // 页面侧是按估算分篇的，上传后按真实长度逐篇复查
+  htmls.forEach((html, i) => {
+    if (html.length >= WECHAT_CONTENT_MAX_CHARS)
+      throw Error(
+        `${htmls.length > 1 ? `第 ${i + 1} 篇` : ""}正文 HTML 超过 2 万字符（当前 ${html.length}），请精简后再推送`,
+      );
+  });
 
   let coverPath =
     payload.coverPath || cfg.coverPath || uploadedFiles[0] || "";
@@ -121,27 +140,44 @@ async function pushWechatDraft(core, payload) {
     cover.name,
   );
 
-  const title = String(payload.title || "未命名文章").slice(0, 32);
+  const base = String(payload.title || "未命名文章");
+  const part = htmls.length > 1;
   const author = String(payload.author || cfg.author || "").slice(0, 16);
-  const digest = String(
-    payload.digest ||
-      html
-        .replace(/<[^>]+>/g, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 54),
-  ).slice(0, 120);
+  const digestOf = (html, given) =>
+    String(
+      given ||
+        html
+          .replace(/<[^>]+>/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 54),
+    ).slice(0, 120);
 
-  const mediaId = await wechatMp.addDraft(token, {
-    title,
-    author,
-    digest,
-    content: html,
-    thumb_media_id: thumb,
-  });
+  const mediaIds = [];
+  for (const [i, html] of htmls.entries()) {
+    try {
+      mediaIds.push(
+        await wechatMp.addDraft(token, {
+          title: part ? wechatPartTitle(base, i + 1) : base.slice(0, 32),
+          author,
+          // 第一篇沿用用户写的摘要，其余各篇取自己的正文
+          digest: digestOf(html, i ? "" : payload.digest),
+          content: html,
+          thumb_media_id: thumb,
+        }),
+      );
+    } catch (e) {
+      // 前面的草稿已经建了：说清是哪条、为什么，免得再推一次时重复
+      if (!i) throw e;
+      throw Error(
+        `第 ${i + 1} 条草稿没建成（${e?.message || e}）；第 1${i > 1 ? `–${i}` : ""} 条已在草稿箱里，再推之前请先删掉${i > 1 ? "它们" : "它"}`,
+      );
+    }
+  }
   return {
-    media_id: mediaId,
-    title,
+    media_ids: mediaIds,
+    title: part ? base : base.slice(0, 32),
+    partCount: htmls.length,
     imageCount: uploadedFiles.length + blockImageCount,
     gifCount,
     gifFailed,

@@ -1,5 +1,6 @@
 import { fmtCount, isWeb } from "./dom.js";
 import { blockPlainText, safeHTML, splitWechatH1 } from "./html.js";
+import { wechatPartTitle } from "../wechat-limit.cjs";
 import {
   renderWechatH1Png,
   renderWechatH2Png,
@@ -231,8 +232,8 @@ export async function publishHTMLInner(md, opts = {}) {
 
 /**
  * 推送成功的提示：上传了图片时带数量，其中有动图再点明几张；
- * 有动图上传失败、被改成静态图的，也点明几张。
- * @param {{ title?: string, imageCount?: number, gifCount?: number, gifFailed?: number }} result
+ * 有动图上传失败、被改成静态图的，也点明几张。长文分成多篇时点明共几条草稿。
+ * @param {{ title?: string, partCount?: number, imageCount?: number, gifCount?: number, gifFailed?: number }} result
  */
 export function pushedDraftMessage(result) {
   let images = "";
@@ -246,5 +247,9 @@ export function pushedDraftMessage(result) {
         : `，其中 ${fmtCount(result.gifFailed)} 张动图上传失败、已改为静态图`;
     images += "）";
   }
-  return `已推送到草稿箱「${result?.title || ""}」${images}`;
+  const name =
+    result?.partCount > 1
+      ? `「${wechatPartTitle(result.title, 1)}」等 ${fmtCount(result.partCount)} 条草稿`
+      : `「${result?.title || ""}」`;
+  return `已推送到草稿箱${name}${images}`;
 }

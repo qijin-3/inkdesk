@@ -1,4 +1,4 @@
-// 日历页：月历、选中与菜单排期、拖放落点、从日历发布、范围与月份、切换账号
+// 日历页：月历、选中与菜单排期、拖放落点、从日历发布、全部账号范围与月份、切换账号、全部账号的仪表盘
 const { _electron: electron } = require("@playwright/test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"),
@@ -37,6 +37,8 @@ const ymd = (d) =>
   write("Demo_AI", "02_Drafts", "未排期甲", "null");
   write("Demo_AI", "02_Drafts", "未排期乙", "null");
   write("Demo_AI", "03_Archive", "旧文", today);
+  // 很早以前的已发布：不进当月日历，只用来试「全部账号下打开别的账号的文章」
+  write("Demo_B", "03_Archive", "乙的旧文", "2000-01-01");
   const env = { ...process.env, INKDESK_DATA: dir, INKDESK_VAULT: vaultRoot };
   delete env.ELECTRON_RUN_AS_NODE;
   const shots = process.env.INKDESK_UI_SHOTS;
@@ -106,11 +108,49 @@ const ymd = (d) =>
     const tray = w.locator(".cal-tray .cal-chip.is-unscheduled");
     assert.equal(await tray.count(), 2);
     assert.equal(await tray.first().getAttribute("draggable"), "true");
-    // 2. 选中某天 → 从菜单选一篇排到这天
-    await w.locator(`[data-cal-day="${planned}"]`).click();
-    await w.locator(".cal-day-card").waitFor();
-    assert.match(await w.locator(".cal-day-card").textContent(), /1 篇计划/);
-    await w.locator("[data-cal-pick]").click();
+    // 1b. 未排期在月历下方（宽屏、窄屏都是），占满宽度；已发布的条目也是卡片
+    const trayBelow = async () => {
+      const [card, trayBox] = await Promise.all([
+        w.locator(".cal-card").boundingBox(),
+        w.locator(".cal-tray").boundingBox(),
+      ]);
+      assert.ok(trayBox.y >= card.y + card.height - 1, "未排期要在月历下方");
+      assert.ok(
+        trayBox.x <= card.x + 1 && trayBox.width >= card.width - 1,
+        "未排期要占满宽度",
+      );
+    };
+    await trayBelow();
+    const chipStyle = await cell(today)
+      .locator(".cal-chip.is-published")
+      .evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { border: s.borderTopStyle, bg: s.backgroundColor };
+      });
+    assert.deepEqual(chipStyle, { border: "solid", bg: "rgb(255, 255, 255)" });
+    /** 打开某一天的浮层（这一天已经选中就不再点，再点会把浮层收起来） */
+    const openDay = async (date) => {
+      if (
+        !(await w.locator(`.cal-cell.is-selected[data-cal-date="${date}"]`).count())
+      )
+        await w.locator(`[data-cal-day="${date}"]`).click();
+      await w.locator(".cal-day-pop").waitFor();
+    };
+    const pop = w.locator(".cal-day-pop");
+    // 2. 点某一天 → 浮层贴着格子弹出（月历上方不再插卡片）→ 从菜单选一篇排到这天
+    await openDay(planned);
+    assert.match(await pop.textContent(), /1 篇计划/);
+    assert.equal(await w.locator(".cal-day-card").count(), 0);
+    const [cellBox, popBox] = await Promise.all([
+      cell(planned).boundingBox(),
+      pop.boundingBox(),
+    ]);
+    assert.ok(
+      popBox.y >= cellBox.y + cellBox.height - 1 ||
+        popBox.y + popBox.height <= cellBox.y + 1,
+      "浮层在格子下方（放不下时在上方），不盖住格子",
+    );
+    await pop.locator("[data-cal-pick]").click();
     assert.equal(await w.locator(".cal-menu [data-cal-pick-item]").count(), 2);
     // 浮层按仓库索引排序，不假设谁在前：按标题取
     assert.match(
@@ -123,22 +163,24 @@ const ymd = (d) =>
       /^已排到 \d+月\d+日$/,
     );
     assert.match(read("未排期甲"), new RegExp("发布时间: " + planned));
-    assert.equal(await w.locator(".cal-day-card .cal-row").count(), 2);
-    assert.equal(await w.locator(".cal-menu").count(), 0, "选完浮层收起");
+    // 选完两层浮层都收起，结果直接落在格子里
+    assert.equal(await w.locator(".cal-menu, .cal-day-pop").count(), 0);
+    await cell(planned).locator(".cal-chip.is-planned").nth(1).waitFor();
     // 3. 改期
+    await openDay(planned);
     assert.match(
       await nextToast(async () => {
-        await w.locator(`[data-cal-reschedule="${ids["未排期甲"]}"]`).click();
+        await pop.locator(`[data-cal-reschedule="${ids["未排期甲"]}"]`).click();
         await w.locator("#cal-reschedule-date").fill(other);
       }),
       /^已改期到 \d+月\d+日$/,
     );
     assert.match(read("未排期甲"), new RegExp("发布时间: " + other));
     // 4. 取消排期
-    await w.locator(`[data-cal-day="${other}"]`).click();
+    await openDay(other);
     assert.equal(
       await nextToast(() =>
-        w.locator(`[data-cal-unschedule="${ids["未排期甲"]}"]`).click(),
+        pop.locator(`[data-cal-unschedule="${ids["未排期甲"]}"]`).click(),
       ),
       "已取消排期",
     );
@@ -154,14 +196,19 @@ const ymd = (d) =>
       () => new RegExp("发布时间: " + other).test(read("未排期乙")),
       "日历条目类型应能改期",
     );
-    // 6. Escape 退出选中
-    await w.locator(`[data-cal-day="${planned}"]`).click();
-    await w.locator(".cal-day-card").waitFor();
+    // 6. Escape 关掉浮层并取消高亮；点别处也是
+    await openDay(planned);
+    assert.equal(await w.locator(".cal-cell.is-selected").count(), 1);
     await w.keyboard.press("Escape");
-    await w.locator(".cal-day-card").waitFor({ state: "detached" });
+    await pop.waitFor({ state: "detached" });
+    assert.equal(await w.locator(".cal-cell.is-selected").count(), 0);
+    await openDay(planned);
+    await w.locator(".cal-month strong").click();
+    await pop.waitFor({ state: "detached" });
+    assert.equal(await w.locator(".cal-cell.is-selected").count(), 0);
     // 7. 从日历发布：留在日历，条目变成已发布，发布日期写进 YAML
-    await w.locator(`[data-cal-day="${planned}"]`).click();
-    await w.locator(`[data-cal-publish="${ids["计划稿"]}"]`).click();
+    await openDay(planned);
+    await pop.locator(`[data-cal-publish="${ids["计划稿"]}"]`).click();
     await w.locator("#publish-modal").waitFor();
     await w.locator("#publish-ok").click();
     await w
@@ -184,12 +231,15 @@ const ymd = (d) =>
       ),
       new RegExp("发布时间: " + today),
     );
-    // 8. 全部账号范围与月份导航
-    await w.locator('[data-cal-scope="all"]').click();
+    // 8. 全部账号：侧栏最左的「总览」；条目带头像；月份导航不改变范围
+    await w.locator('[data-scope="all"]').click();
+    await w.locator('[data-scope="all"].active').waitFor();
     assert.equal(
-      await w.locator('[data-cal-scope="all"]').getAttribute("aria-pressed"),
-      "true",
+      await w.locator("[data-cal-scope]").count(),
+      0,
+      "日历页不再有自己的范围切换",
     );
+    assert.equal(await w.locator('[data-page="calendar"].chosen').count(), 1);
     assert.equal(await w.locator(".cal-tray-group").count(), 1);
     assert.ok(
       (await w.locator(".cal-chip .cal-avatar").count()) > 0,
@@ -201,22 +251,73 @@ const ymd = (d) =>
     await w.locator("[data-cal-today]").click();
     assert.equal(await w.locator(".cal-month strong").textContent(), label);
     assert.equal(
-      await w.locator('[data-cal-scope="all"]').getAttribute("aria-pressed"),
-      "true",
+      await w.locator('[data-scope="all"].active').count(),
+      1,
       "切月份后范围不变",
     );
     if (shots) {
       fs.mkdirSync(shots, { recursive: true });
       await w.screenshot({ path: path.join(shots, "calendar-ui-all.png") });
     }
-    // 9. 切换账号：停在日历，范围回到当前账号
+    // 8b. 收起：只剩月份条，未排期紧跟着在下面；刷新后保持；展开恢复
+    //     （刷新后范围回到当前账号：范围只记在内存里）
+    await w.locator("[data-cal-toggle]").click();
+    assert.equal(await w.locator(".cal-grid").isVisible(), false);
+    assert.equal(await w.locator(".cal-weekdays").isVisible(), false);
+    assert.equal(await w.locator("[data-cal-toggle]").textContent(), "展开");
+    const [bar, trayNear] = await Promise.all([
+      w.locator(".cal-bar").boundingBox(),
+      w.locator(".cal-tray").boundingBox(),
+    ]);
+    assert.ok(
+      trayNear.y >= bar.y + bar.height &&
+        trayNear.y <= bar.y + bar.height + 90,
+      "收起后未排期紧跟着月份条：" + JSON.stringify({ bar, trayNear }),
+    );
+    await trayBelow();
+    await w.reload();
+    await w.locator('[data-page="calendar"]').click();
+    await w.locator('[data-cal-toggle][aria-expanded="false"]').waitFor();
+    assert.equal(await w.locator(".cal-grid").isVisible(), false, "刷新后仍是收起");
+    assert.equal(
+      await w.locator('[data-scope="all"].active').count(),
+      0,
+      "刷新后回到当前账号",
+    );
+    await w.locator("[data-cal-toggle]").click();
+    await w.locator(".cal-grid").waitFor();
+    assert.equal(await w.locator("[data-cal-toggle]").textContent(), "收起");
+    // 8c. 未排期的草稿点一下 → 选日期 → 排到那天
+    assert.match(
+      await nextToast(async () => {
+        await w
+          .locator(".cal-tray .cal-chip.is-unscheduled")
+          .filter({ hasText: "未排期甲" })
+          .click();
+        await w.locator("#cal-schedule-date").fill(planned);
+      }),
+      /^已排到 \d+月\d+日$/,
+    );
+    assert.match(read("未排期甲"), new RegExp("发布时间: " + planned));
+    await cell(planned).locator(".cal-chip.is-planned").waitFor();
+    // 9. 切换账号：停在日历，这个账号的日历没有内容
     await w.locator('[data-account="Demo_B"]').click();
-    await w.locator('[data-cal-scope="account"][aria-pressed="true"]').waitFor();
+    await w.locator('[data-account="Demo_B"].active').waitFor();
     assert.equal(await w.locator(".cal-page").count(), 1);
     assert.equal(await w.locator(".cal-chip").count(), 0);
-    // 10. 总览：账号卡、列表、跳到排期看板、跨账号打开草稿与账号仪表盘
-    await w.locator('[data-page="overview"]').click();
+    // 10. 总览 = 全部账号：在仪表盘点「总览」停在仪表盘，内容换成所有账号的；
+    //     看板；跨账号打开草稿（回到账号范围）；已发布预览（范围不变）；账号卡
+    await w.locator('[data-page="dashboard"]').click();
+    await w.locator(".stats").waitFor();
+    await w.locator('[data-scope="all"]').click();
     await w.locator(".ov-page").waitFor();
+    assert.equal(await w.locator('[data-page="dashboard"].chosen').count(), 1);
+    assert.equal(await w.locator(".stats").count(), 0);
+    assert.equal(
+      await w.locator("#import-notes").count(),
+      0,
+      "全部账号时不显示「更新数据」",
+    );
     assert.equal(await w.locator(".ov-account").count(), 2);
     const card = await w
       .locator('.ov-account[data-cal-account="Demo_AI"]')
@@ -229,12 +330,10 @@ const ymd = (d) =>
     if (shots) await w.screenshot({ path: path.join(shots, "overview-ui.png") });
     await w.locator("[data-cal-board]").click();
     await w.locator(".cal-page").waitFor();
-    assert.equal(
-      await w.locator('[data-cal-scope="all"]').getAttribute("aria-pressed"),
-      "true",
-    );
-    await w.locator('[data-page="overview"]').click();
-    // 当前账号是 Demo_B；计划行属于 Demo_AI → 先切账号再打开草稿
+    assert.equal(await w.locator('[data-scope="all"].active').count(), 1);
+    await w.locator('[data-page="dashboard"]').click();
+    await w.locator(".ov-page").waitFor();
+    // 当前账号是 Demo_B；计划行属于 Demo_AI → 先切账号再打开草稿，并回到账号范围
     const row = w.locator(".ov-row[data-cal-draft]").first();
     const rowTitle = await row.locator(".ov-title").textContent();
     await row.click();
@@ -245,13 +344,41 @@ const ymd = (d) =>
       1,
       "打开别的账号的草稿后，当前账号跟着切过去",
     );
-    await w.locator('[data-page="overview"]').click();
+    assert.equal(
+      await w.locator('[data-scope="all"].active').count(),
+      0,
+      "打开草稿后回到账号范围",
+    );
+    // 在写作页点「总览」：跳到仪表盘
+    await w.locator('[data-scope="all"]').click();
+    await w.locator(".ov-page").waitFor();
+    // 文章属于 Demo_B：为它切过去，但范围不变；返回后还在全部账号的仪表盘
+    await w
+      .locator(".ov-row[data-cal-published]")
+      .filter({ hasText: "乙的旧文" })
+      .click();
+    await w.locator("#layout").waitFor();
+    assert.equal(
+      await w.locator(".account-avatar-btn.active").count(),
+      1,
+      "预览里选中的是总览",
+    );
+    assert.equal(await w.locator("[data-scope='all'].active").count(), 1);
+    await w.locator("#layout").click();
+    await w.locator(".ov-page").waitFor();
+    assert.equal(
+      await w.locator("[data-scope='all'].active").count(),
+      1,
+      "返回后还在全部账号",
+    );
+    // 点账号卡：切到这个账号，显示它的仪表盘
     await w.locator('.ov-account[data-cal-account="Demo_B"]').click();
-    await w.locator('[data-page="dashboard"].chosen').waitFor();
-    assert.equal(await w.locator(".stats").count(), 1);
+    await w.locator(".stats").waitFor();
+    assert.equal(await w.locator('[data-account="Demo_B"].active').count(), 1);
+    assert.equal(await w.locator("[data-scope='all'].active").count(), 0);
     assert.deepEqual(errors, []);
     console.log(
-      "PASS calendar-ui: month grid, pick/reschedule/unschedule, drop, publish, scope, account switch, overview",
+      "PASS calendar-ui: month grid, pick/reschedule/unschedule, drop, publish, all-accounts scope, account switch, overview dashboard",
     );
   } finally {
     if (app) await app.close();

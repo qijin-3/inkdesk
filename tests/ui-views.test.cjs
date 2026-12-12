@@ -86,7 +86,6 @@ const CAL_STATE = {
 };
 const CAL_VIEW = {
   all: false,
-  scopeLabel: "甲",
   selected: null,
   busy: null,
   accounts: CAL_STATE.accounts,
@@ -99,15 +98,16 @@ const calHtml = async (view, st = CAL_STATE) => {
   );
 };
 
-test("calendarHtml：周一起始补满整周、图例计数、今天与范围", async () => {
+test("calendarHtml：周一起始补满整周、图例计数、今天", async () => {
   const html = await calHtml({});
   assert.equal((html.match(/class="cal-cell is-blank/g) || []).length, 4, "1 个前置 + 3 个后置，补满 5 行");
   assert.match(html, /已发布 2<\/span>/);
   assert.match(html, /计划 3<\/span>/);
   assert.match(html, /未填发布时间 1/);
   assert.match(html, /2026年12月/);
-  assert.match(html, /data-cal-scope="account" class="active" aria-pressed="true">甲</);
-  assert.match(html, /data-cal-scope="all" class="" aria-pressed="false">全部账号</);
+  // 范围跟着侧栏走，日历页自己不再有「账号 / 全部账号」切换
+  assert.doesNotMatch(html, /data-cal-scope/);
+  assert.match(html, /<header><div class="header-lead"><h1 class="dashboard-tagline">日历<\/h1><\/div><\/header>/);
   assert.match(
     html,
     /data-cal-day="2026-12-05" aria-pressed="false" aria-label="12月5日 周六，今天，2 篇" aria-current="date"/,
@@ -115,6 +115,19 @@ test("calendarHtml：周一起始补满整周、图例计数、今天与范围",
   assert.doesNotMatch(html, /cal-day-card/);
   assert.equal((html.match(/cal-chip is-unscheduled/g) || []).length, 2);
   assert.match(html, /cal-chip is-planned is-late" data-cal-draft="d2"/, "逾期计划项");
+});
+
+test("calendarHtml：收起时页面带收起的类名、按钮变成「展开」；月份条还在", async () => {
+  const html = await calHtml({ collapsed: true });
+  assert.match(html, /<section class="dashboard cal-page is-collapsed">/);
+  assert.match(
+    html,
+    /<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="false">展开</,
+  );
+  assert.match(html, /2026年12月/);
+  const open = await calHtml({});
+  assert.doesNotMatch(open, /is-collapsed/);
+  assert.match(open, /data-cal-toggle aria-expanded="true">收起</);
 });
 
 test("calendarHtml：一天超过两条时折叠成「还有 N 篇」", async () => {
@@ -134,34 +147,66 @@ test("calendarHtml：一天超过两条时折叠成「还有 N 篇」", async ()
   assert.match(box, /data-cal-more="2026-12-03">还有 1 篇</);
 });
 
-test("calendarHtml：选中某天出现「这一天的安排」", async () => {
+/** 12月5日这一天：B 的一篇计划、A 的一篇已发布 */
+const CAL_DAY = () =>
+  monthEvents(CAL_STATE, {
+    scope: "all",
+    year: 2026,
+    month: 12,
+    today: "2026-12-05",
+  }).days.find((d) => d.date === "2026-12-05");
+
+test("calendarHtml：选中某天只高亮这一格，当天内容另由 dayPopHtml 放进浮层", async () => {
   const html = await calHtml({ all: true, selected: "2026-12-05" });
+  assert.match(html, /data-cal-day="2026-12-05" aria-pressed="true"/);
   assert.match(
     html,
-    /<strong>12月5日<\/strong><span>周六<\/span><span class="cal-count">1 篇计划 · 1 篇已发布<\/span>/,
+    /cal-cell is-weekend is-today is-selected" data-cal-date="2026-12-05"/,
   );
-  for (const t of ["改期", "取消排期", "发布", "选一篇草稿排到这天", "取消选择"])
-    assert.ok(html.includes(t), t);
-  assert.match(html, /data-cal-day="2026-12-05" aria-pressed="true"/);
+  assert.doesNotMatch(html, /cal-day-card|cal-day-pop|data-cal-pick/);
   assert.match(html, /cal-chip is-published"[^>]*><span class="cal-avatar">/, "全部账号下条目带头像");
   assert.equal((html.match(/cal-tray-group/g) || []).length, 2, "全部账号下未排期按账号分组");
 });
 
-test("calendarHtml：进行中的发布显示状态并禁用按钮", async () => {
-  const html = await calHtml({ selected: "2026-12-05", busy: { id: "d5", kind: "publish" } });
+test("dayPopHtml：这一天的条目、操作和「选一篇草稿排到这天」", async () => {
+  const { dayPopHtml } = await load("ui/calendar-view.js", "ui-views-calendar.test.cjs");
+  const html = dayPopHtml(await CAL_DAY(), { ...CAL_VIEW, all: true }, true);
+  assert.match(
+    html,
+    /<div class="cal-day-title"><strong>12月5日<\/strong><span>周六<\/span><span class="cal-count">1 篇计划 · 1 篇已发布<\/span><\/div>/,
+  );
+  // 计划中的在前、带操作；已发布的另起一组
+  const plan = html.indexOf('data-cal-draft="d5"');
+  const group = html.indexOf('cal-day-group-title">已发布<');
+  const done = html.indexOf("data-cal-published=");
+  assert.ok(plan > 0 && plan < group && group < done, "先是计划，再是已发布");
+  for (const t of ["改期", "取消排期", "发布"])
+    assert.ok(html.includes(`>${t}</button>`), t);
+  assert.match(html, /data-cal-pick>选一篇草稿排到这天</);
+  assert.doesNotMatch(html, /取消选择|data-cal-clear/);
+  // 没有待排期的草稿就没有选稿入口
+  assert.doesNotMatch(dayPopHtml(await CAL_DAY(), CAL_VIEW, false), /data-cal-pick/);
+});
+
+test("dayPopHtml：进行中的发布显示状态并禁用按钮", async () => {
+  const { dayPopHtml } = await load("ui/calendar-view.js", "ui-views-calendar.test.cjs");
+  const html = dayPopHtml(
+    await CAL_DAY(),
+    { ...CAL_VIEW, busy: { id: "d5", kind: "publish" } },
+    true,
+  );
   assert.match(html, /正在发布…/);
   assert.match(html, /data-cal-publish="d5" disabled/);
   assert.match(html, /data-cal-reschedule="d5" disabled/);
   assert.match(html, /cal-chip is-planned" data-cal-draft="d5" draggable="false" disabled/);
 });
 
-test("calendarHtml：没有待排期草稿时不显示选稿入口；没有账号时提示", async () => {
+test("calendarHtml：没有待排期草稿时未排期区显示空态；没有账号时提示", async () => {
   const html = await calHtml(
     {},
     { ...CAL_STATE, documents: CAL_STATE.documents.filter((d) => d.publishAt) },
   );
   assert.match(html, /没有待排期的草稿/);
-  assert.doesNotMatch(html, /data-cal-pick/);
   const { calendarEmptyHtml } = await load("ui/calendar-view.js", "ui-views-calendar.test.cjs");
   assert.match(calendarEmptyHtml(), /请在设置中添加账号/);
 });
@@ -260,7 +305,10 @@ test("overviewHtml：账号卡统计与页脚、两张列表", async () => {
   const { overviewModel } = require("../calendar.cjs");
   const html = overviewHtml(overviewModel(CAL_STATE, { today: "2026-12-05" }), CAL_STATE.accounts);
   assert.equal((html.match(/class="ov-account"/g) || []).length, 2);
-  assert.match(html, /<h1 class="dashboard-tagline">总览<\/h1>/);
+  // 并入仪表盘后页眉用的是仪表盘的口号和刷新按钮，不显示「更新数据」
+  assert.match(html, /<h1 class="dashboard-tagline">让每一次表达，都有回响。<\/h1>/);
+  assert.match(html, /id="refresh-dashboard"/);
+  assert.doesNotMatch(html, /import-notes|>总览</);
   assert.match(html, /<small>草稿<\/small><strong>3<\/strong>/);
   assert.match(html, /<small>本月已发布<\/small><strong>2<\/strong>/);
   assert.match(html, /<small>7 天内计划<\/small><strong>1<\/strong>/);
@@ -623,7 +671,7 @@ test("dashboardModel：没有数据时显示空数据提示；X 模式的标签�
     empty.html,
     /<div class="empty-data">还没有数据。<p>文章发布后，在 YAML 中填写平台数据即可查看。<\/p><\/div>/,
   );
-  // X 模式：无效的排序回到「曝光」，表头和指标列不同，没有数据时的提示也不同
+  // X 模式：无效的排序回到「日期」，表头和指标列不同，没有数据时的提示也不同
   const x = dashboardModel(
     {
       metrics: [
@@ -642,8 +690,8 @@ test("dashboardModel：没有数据时显示空数据提示；X 模式的标签�
     },
     { account: "a", sort: "阅读", selected: new Set(), xMode: true },
   );
-  assert.equal(x.sort, "曝光");
-  assert.match(x.html, /<option value="曝光" selected>按曝光<\/option>/);
+  assert.equal(x.sort, "日期");
+  assert.match(x.html, /<option value="日期" selected>按日期<\/option>/);
   assert.match(
     x.html,
     /<div><small>总帖子数量<\/small><strong title="">1<\/strong><\/div>/,
@@ -665,6 +713,26 @@ test("dashboardModel：没有数据时显示空数据提示；X 模式的标签�
     xEmpty.html,
     /帖子发布后，导入 X Analytics CSV 或在 YAML 中填写曝光\/互动等字段即可查看。/,
   );
+});
+
+test("dashboardModel：按日期排序时最新的在最上面，没填日期的排在最后", async () => {
+  const { dashboardModel } = await load("ui/dashboard-view.js", "ui-views-dashboard.test.cjs");
+  const row = (path, 日期) => ({ 账号: "a", path, 标题: path, 日期, 阅读: 1 });
+  const view = dashboardModel(
+    {
+      metrics: [
+        row("a/03_Archive/old.md", "2026-12-01"),
+        row("a/03_Archive/new.md", "2026-12-09"),
+        row("a/03_Archive/none.md", null),
+      ],
+    },
+    { account: "a", sort: "日期", selected: new Set(), xMode: false },
+  );
+  assert.deepEqual(view.sorted.map((r) => r.path), [
+    "a/03_Archive/new.md",
+    "a/03_Archive/old.md",
+    "a/03_Archive/none.md",
+  ]);
 });
 
 test("accountDetailShellHtml：页头带返回和移除账号，标签页高亮当前项，正文进容器", async () => {
@@ -900,4 +968,205 @@ test("calendarHtml：没有待排期草稿时托盘带 is-empty（窄屏下整�
   );
   assert.match(html, /class="cal-tray is-empty"/);
   assert.match(await calHtml({}), /class="cal-tray"/);
+});
+
+// ---- 范围（当前账号 / 全部账号）与侧栏 ----
+
+test("inScope：全部账号都在；账号范围只认当前账号（兼容 AI / Dev 写法）", async () => {
+  const { inScope } = await load("ui/scope.js", "ui-views-scope.test.cjs");
+  assert.equal(inScope("all", "A", "B"), true);
+  assert.equal(inScope("account", "Demo_AI", "AI"), true);
+  assert.equal(inScope("account", "Demo_AI", "Demo_AI"), true);
+  assert.equal(inScope("account", "Demo_AI", "Demo_B"), false);
+  assert.equal(inScope("account", "Demo_AI", ""), false);
+});
+
+test("sidebarDrafts：全部账号时不含已发布、按最近修改从新到旧；账号范围只留当前账号、保持原顺序", async () => {
+  const { sidebarDrafts } = await load("ui/scope.js", "ui-views-scope.test.cjs");
+  const docs = [
+    { id: "a", account: "A", status: "draft", updated: "2026-12-01T00:00:00.000Z" },
+    { id: "b", account: "B", status: "draft", updated: "2026-12-10T00:00:00.000Z" },
+    { id: "c", account: "A", status: "final", updated: "2026-12-11T00:00:00.000Z" },
+    { id: "d", account: "A", status: "draft", updated: "2026-12-05T00:00:00.000Z" },
+  ];
+  assert.deepEqual(
+    sidebarDrafts(docs, { scope: "all", account: "A" }).map((d) => d.id),
+    ["b", "d", "a"],
+  );
+  assert.deepEqual(
+    sidebarDrafts(docs, { scope: "account", account: "A" }).map((d) => d.id),
+    ["a", "d"],
+  );
+  assert.deepEqual(
+    docs.map((d) => d.id),
+    ["a", "b", "c", "d"],
+    "不改原数组",
+  );
+});
+
+const SIDEBAR = {
+  scope: "account",
+  account: "A",
+  accounts: [
+    { id: "A", label: "甲", avatar: "", mode: "xhs" },
+    { id: "AI", label: "乙", avatar: "b.png", mode: "x" },
+  ],
+  page: "calendar",
+  publishedBack: "dashboard",
+  docs: [],
+  selectedId: null,
+  folderIcons: { closed: "<i/>", open: "<o/>" },
+  draftOpts: {},
+};
+const sidebar = async (v) => {
+  const { sidebarHtml } = await load("ui/sidebar-view.js", "ui-views-sidebar.test.cjs");
+  return sidebarHtml({ ...SIDEBAR, ...v });
+};
+
+test("sidebarHtml：总览块在头像最左，导航里没有总览", async () => {
+  const html = await sidebar({});
+  assert.match(
+    html,
+    /^<aside class="sidebar"><div class="account"><button type="button" class="account-avatar-btn account-all-btn " data-scope="all" title="总览" aria-label="总览" aria-pressed="false">/,
+  );
+  assert.ok(
+    html.indexOf('data-scope="all"') < html.indexOf('data-account="A"'),
+    "总览块排在头像前面",
+  );
+  assert.equal((html.match(/data-account="/g) || []).length, 2);
+  assert.doesNotMatch(html, /data-page="overview"/);
+  assert.deepEqual(
+    [...html.matchAll(/data-page="([a-z]+)"/g)].map((m) => m[1]),
+    ["dashboard", "calendar", "topics", "materials", "settings"],
+  );
+  assert.match(html, /<div class="docs" data-drop-project=""><p class="muted">从一个想法开始。<\/p><\/div><\/aside>$/);
+});
+
+test("sidebarHtml：账号范围高亮当前账号的头像，全部账号高亮总览块", async () => {
+  const mine = await sidebar({});
+  assert.match(mine, /account-avatar-btn active" data-account="A"/);
+  assert.equal((mine.match(/account-avatar-btn active/g) || []).length, 1);
+  assert.doesNotMatch(mine, /account-all-btn active/);
+  const all = await sidebar({ scope: "all" });
+  assert.match(all, /account-all-btn active" data-scope="all"[^>]*aria-pressed="true"/);
+  assert.equal((all.match(/account-avatar-btn active/g) || []).length, 0);
+});
+
+test("sidebarHtml：所在页在导航里高亮，已发布预览高亮返回的那一页", async () => {
+  assert.match(await sidebar({ page: "calendar" }), /data-page="calendar" class="chosen"/);
+  assert.match(
+    await sidebar({ page: "published-preview", publishedBack: "calendar" }),
+    /data-page="calendar" class="chosen"/,
+  );
+  assert.match(
+    await sidebar({ page: "published-preview", publishedBack: "dashboard" }),
+    /data-page="dashboard" class="chosen"/,
+  );
+  assert.match(await sidebar({ page: "account" }), /data-page="settings" class="chosen"/);
+});
+
+test("sidebarHtml：全部账号时不显示新建文件夹，草稿不按文件夹分组、每条带账号头像", async () => {
+  const docs = [
+    {
+      id: "d1",
+      title: "甲的草稿",
+      account: "A",
+      path: "A/02_Drafts/系列/a.md",
+      body: "字",
+      updated: "2026-12-05T00:00:00.000Z",
+    },
+    {
+      id: "d2",
+      title: "乙的草稿",
+      account: "Demo_AI",
+      path: "B/02_Drafts/b.md",
+      body: "字",
+      updated: "2026-12-04T00:00:00.000Z",
+    },
+  ];
+  const all = await sidebar({
+    scope: "all",
+    docs,
+    selectedId: "d2",
+    draftOpts: { flat: true, accounts: SIDEBAR.accounts },
+  });
+  assert.match(all, /id="new-folder"[^>]*hidden/);
+  assert.doesNotMatch(all, /docs-project|data-toggle-project/);
+  assert.match(
+    all,
+    /class="doc has-account selected" draggable="true" data-id="d2"><span class="doc-account"><img class="account-avatar-img " src="inkasset:\/\/vault\/b\.png"/,
+    "账号写法不同也能对上头像",
+  );
+  // 账号范围：照旧按文件夹分组，不带头像
+  const mine = await sidebar({
+    docs,
+    draftOpts: { collapsed: new Set(), projects: ["系列"] },
+  });
+  assert.doesNotMatch(mine, /id="new-folder"[^>]*hidden/);
+  assert.match(mine, /class="docs-project" data-project="系列"/);
+  assert.doesNotMatch(mine, /doc-account/);
+});
+
+// ---- 灵感库、素材库的全部账号视图 ----
+
+test("topicCardsHtml：全部账号范围下卡片左上带账号头像和名字", async () => {
+  const { topicCardsHtml } = await load("ui/topics-view.js", "ui-views-topics.test.cjs");
+  const accounts = [
+    { id: "AI", label: "甲", avatar: "" },
+    { id: "B", label: "乙", avatar: "b.png" },
+  ];
+  const list = [
+    {
+      path: "Demo_AI/01_Topics/a.md",
+      account: "Demo_AI",
+      body: "一",
+      updated: "2026-12-05T01:02:03.000Z",
+    },
+    { path: "B/01_Topics/b.md", account: "B", body: "二", updated: "2026-12-04T01:02:03.000Z" },
+  ];
+  const html = topicCardsHtml(list, accounts);
+  assert.equal((html.match(/class="topic-account"/g) || []).length, 2);
+  assert.match(
+    html,
+    /<div class="topic-card-head has-account"><span class="topic-account"><span class="topic-avatar"><span class="account-avatar-fallback " aria-hidden="true">甲<\/span><\/span><span>甲<\/span><\/span><time datetime="2026-12-05T01:02:03.000Z">/,
+    "账号写法不同（Demo_AI 对 AI）也能对上",
+  );
+  assert.match(
+    html,
+    /<span class="topic-account"><span class="topic-avatar"><img class="account-avatar-img " src="inkasset:\/\/vault\/b\.png" alt="" draggable="false"><\/span><span>乙<\/span><\/span>/,
+  );
+  // 不传账号（账号范围）：和原来一样不带头像
+  assert.doesNotMatch(topicCardsHtml(list), /topic-account/);
+  // 对不上账号的灵感只是少一个标记，不报错
+  assert.doesNotMatch(topicCardsHtml([{ path: "X/01_Topics/c.md", account: "X" }], accounts), /topic-account/);
+});
+
+test("libraryHtml：草稿带账号名时筛选里显示「账号 · 标题」（全部账号范围）", async () => {
+  const { libraryHtml } = await load("ui/materials-view.js", "ui-views-library.test.cjs");
+  const base = {
+    tab: "files",
+    images: [],
+    imageFilter: "",
+    fileFilter: "all",
+    fileCount: 0,
+    hasUploadTarget: false,
+  };
+  const html = libraryHtml({
+    ...base,
+    drafts: [
+      { id: "d1", title: "第一篇", accountName: "示例 AI" },
+      { id: "d2", title: "第二篇" },
+      // 真实草稿自带 account（所属账号的 id）：账号范围下传原样也不能被当成账号名
+      { id: "d3", title: "第三篇", account: "Demo_AI" },
+    ],
+  });
+  assert.deepEqual(
+    [...html.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2]]),
+    [
+      ["all", "全部素材"],
+      ["d1", "示例 AI · 第一篇"],
+      ["d2", "第二篇"],
+      ["d3", "第三篇"],
+    ],
+  );
 });

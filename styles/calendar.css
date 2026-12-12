@@ -106,6 +106,18 @@
 .cal-today {
   font-size: 12px;
 }
+.cal-toggle {
+  margin-left: auto;
+  font-size: 12px;
+}
+/* 收起：只剩月份条（切换月份、今天、图例、展开），未排期紧跟着在下面 */
+.cal-page.is-collapsed .cal-weekdays,
+.cal-page.is-collapsed .cal-grid {
+  display: none;
+}
+.cal-page.is-collapsed .cal-card {
+  padding-bottom: 14px;
+}
 .cal-legend {
   display: flex;
   align-items: center;
@@ -196,7 +208,7 @@
   gap: 6px;
   width: 100%;
   max-width: 100%;
-  padding: 2px 7px;
+  padding: 3px 7px;
   border-radius: 6px;
   font-size: 12px;
   line-height: 18px;
@@ -209,14 +221,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 已发布：白底实线边的卡片（和计划中的虚线边卡片同尺寸） */
 .cal-chip.is-published {
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid #e5e5e5;
+  background: #ffffff;
   color: #1a1a1a;
 }
 .cal-chip.is-published:hover {
-  background: #f0f0f0;
-  border-color: transparent;
+  background: #f5f5f5;
+  border-color: #d6d6d6;
 }
 .cal-chip.is-planned {
   border: 1px dashed #b9b9b9;
@@ -234,6 +247,8 @@
   width: auto;
   max-width: 320px;
   padding: 6px 12px;
+  border: 1px solid #e5e5e5;
+  background: #ffffff;
   color: #222222;
   cursor: grab;
 }
@@ -289,26 +304,19 @@
   height: 18px;
   border-radius: 5px;
 }
-/* 这一天的安排 */
-.cal-day-card {
-  margin-bottom: 16px;
+/* 点某一天后的浮层（openMenu 生成的容器）：标题一行，计划中的条目占一行、操作换行靠右 */
+.cal-day-pop {
   padding: 14px 16px 12px;
-  background: #f7f7f7;
-  border: 1px solid #ececec;
+  background: #ffffff;
+  border: 1px solid #e0e0e0;
   border-radius: 10px;
-}
-.cal-day-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
+  box-shadow: 0 10px 28px #00000020;
 }
 .cal-day-title {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  margin-bottom: 8px;
 }
 .cal-day-title strong {
   font-size: 15px;
@@ -324,9 +332,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  margin-top: 8px;
 }
 .cal-day-actions button,
-.cal-row button:not(.cal-chip) {
+.cal-row-actions button {
   font-size: 12px;
   padding: 6px 12px;
   flex-shrink: 0;
@@ -337,17 +346,24 @@
   gap: 8px;
   padding: 4px 0;
 }
+/* 浮层里的一行分两行摆：上面是条目卡片，下面是操作，靠右 */
+.cal-day-pop .cal-row {
+  flex-wrap: wrap;
+}
 .cal-row .cal-chip {
-  width: auto;
-  max-width: min(520px, 60%);
+  flex: 1 0 100%;
+  max-width: 100%;
   padding: 6px 12px;
 }
 .cal-status {
   color: #888888;
   font-size: 12px;
+  flex-shrink: 0;
 }
-.cal-grow {
-  flex: 1;
+.cal-row-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
 }
 .cal-day-group-title {
   margin-top: 8px;
@@ -451,43 +467,7 @@
   font-size: 13px;
 }
 
-/* 宽屏：未排期托盘放在月历右侧并随滚动固定，拖拽源和落点同屏；窄屏见下一条规则 */
-@media (min-width: 1400px) {
-  .cal-page {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
-    gap: 18px;
-    align-items: start;
-  }
-  .cal-page > .cal-card {
-    margin-bottom: 0;
-  }
-  .cal-page > .cal-tray {
-    position: sticky;
-    top: 24px;
-    padding: 18px 18px 20px;
-  }
-}
-
-/* 窄屏（上下布局）：未排期托盘排到月历上方并限高，让拖拽源留在首屏；没有待排期草稿时整块不显示 */
-@media (max-width: 1399px) {
-  .cal-page {
-    display: grid;
-    gap: 18px;
-  }
-  .cal-page > .cal-card {
-    margin-bottom: 0;
-  }
-  .cal-page > .cal-tray {
-    order: -1;
-    max-height: 168px;
-    overflow: auto;
-    padding: 16px 18px 18px;
-  }
-  .cal-page > .cal-tray.is-empty {
-    display: none;
-  }
-}
+/* 未排期固定排在月历下方、占满宽度：不随窗口宽度换位置（原来宽屏在右侧、窄屏在上方） */
 
 /* 总览 */
 .ov-accounts {

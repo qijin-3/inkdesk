@@ -105,18 +105,17 @@ test("finalize 默认把今天写进 YAML 发布时间，只留「定稿」快�
   assert.deepEqual(versionNames(data, id), ["定稿"]);
 });
 
-test("finalize 沿用草稿里不晚于今天的计划日期", (t) => {
+test("finalize 计划日期已过时默认今天：发布日期填点「发布」的那一天", (t) => {
   const { core, id, data } = setup(t);
-  const plan = addDays(localDate(), -3);
-  core.store.documents[0].publishAt = plan;
+  core.store.documents[0].publishAt = addDays(localDate(), -3);
   core.vault.saveDoc(core.store.documents[0]);
   core.reload();
   const step = core.finalize(id);
-  assert.equal(step.defaultDate, plan);
+  assert.equal(step.defaultDate, localDate());
   core.finalize({ id, confirmed: true, contentSnapshot: step.contentSnapshot });
   assert.match(
     fs.readFileSync(archivePath(data), "utf8"),
-    new RegExp("发布时间: " + plan),
+    new RegExp("发布时间: " + localDate()),
   );
 });
 

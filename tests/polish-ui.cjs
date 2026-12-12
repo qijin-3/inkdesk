@@ -83,26 +83,25 @@ const ymd = (d) =>
     assert.equal(remember.display, "flex");
     assert.ok(remember.labelH < 30, "说明文字不应被挤成多行：" + JSON.stringify(remember));
     await modal.locator("#backup-cancel").click();
-    // 4. X 模式表头：发布时间标签与日期框横排，日期不被折行
+    // 4. X 模式页眉不再有手填的「发布时间」：发布日期在发布的确认框里填，默认点「发布」的那一天
     await w.evaluate(() =>
       window.desk.call("account-register", { folder: "Demo_X", mode: "x" }),
     );
     await w.reload();
     await w.locator('[data-account="Demo_X"]').click();
-    await w.locator(".doc").first().click();
-    const field = await w.locator(".publish-at-field").evaluate((el) => {
-      const rect = (n) => n.getBoundingClientRect().toJSON();
-      return {
-        nowrap: getComputedStyle(el).whiteSpace,
-        input: rect(el.querySelector("input[type=date]")),
-        label: rect(el.querySelector("span")),
-      };
-    });
-    assert.equal(field.nowrap, "nowrap");
-    assert.ok(field.input.height <= 32, "日期框不应被撑高：" + JSON.stringify(field.input));
-    assert.ok(field.input.width >= 110, "日期框应能完整显示日期：" + JSON.stringify(field.input));
-    assert.ok(field.label.height <= 20, "「发布时间」不应竖排：" + JSON.stringify(field.label));
-    console.log("PASS polish-ui: draggable buttons, wrapping title, sync checkbox, X byline");
+    await w.locator("#new").click();
+    assert.equal(await w.locator(".publish-at-field").count(), 0);
+    await w.locator("#finalize").click();
+    await w.locator("#publish-modal").waitFor();
+    const now = new Date();
+    const clicked = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+    assert.equal(await w.locator("#publish-date").inputValue(), clicked);
+    await w.locator("#publish-cancel").click();
+    console.log("PASS polish-ui: draggable buttons, wrapping title, sync checkbox, X byline without date field");
   } finally {
     if (app) await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

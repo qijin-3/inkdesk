@@ -8,8 +8,8 @@ const root = path.join(__dirname, "..");
 const BUDGET = {
   "bundle.js": 1450 * 1024,
   "bundle.js.gz": 345 * 1024,
-  "renderer.js_lines": 5413, // 2026-12-07 基线：推送成功的提示改由 ui/publish.js 拼（2026-12-05 基线 5416：灵感库、仪表盘、模型选择菜单、账号详情页的纯模板搬进 ui/）
-  "style.css_total_lines": 7069, // 2026-12-05 基线：日历、总览、发布对话框样式（styles/calendar.css），提示条移到底部、窄屏日历
+  "renderer.js_lines": 5533, // 2026-12-12 基线：总览入口与全部账号范围，侧栏模板搬进 ui/sidebar-view.js（同日较早基线 5425：长文分篇推送；2026-12-07 基线 5413：推送成功的提示改由 ui/publish.js 拼；2026-12-05 基线 5416：灵感库、仪表盘、模型选择菜单、账号详情页的纯模板搬进 ui/）
+  "style.css_total_lines": 7150, // 2026-12-12 基线：日历浮层与收起、全部账号范围的样式（总览块、草稿和灵感卡片的账号头像、选账号弹窗）；2026-12-05 基线 7069：日历、总览、发布对话框样式，提示条移到底部、窄屏日历
 };
 const MODE = process.argv.includes("--warn") ? "warn" : "strict";
 const failures = [];

@@ -100,7 +100,7 @@ var require_calendar = __commonJS({
       };
     }
     function monthEvents2(st, { scope, year, month, today }) {
-      const inScope = (id) => scope === "all" || id === scope;
+      const inScope2 = (id) => scope === "all" || id === scope;
       const prefix = year + "-" + String(month).padStart(2, "0") + "-";
       const byDate = /* @__PURE__ */ new Map();
       const add = (date, item) => {
@@ -110,7 +110,7 @@ var require_calendar = __commonJS({
       let published = 0, planned = 0, undated = 0;
       const unscheduled = [];
       for (const r of st.metrics || []) {
-        if (!inScope(r["\u8D26\u53F7"])) continue;
+        if (!inScope2(r["\u8D26\u53F7"])) continue;
         const date = validDate2(r["\u65E5\u671F"]);
         if (!date) {
           undated++;
@@ -127,7 +127,7 @@ var require_calendar = __commonJS({
         });
       }
       for (const d of st.documents || []) {
-        if (!inScope(d.account) || d.status === "final" || d.status === "archive")
+        if (!inScope2(d.account) || d.status === "final" || d.status === "archive")
           continue;
         const date = d.publishAt ? exactDate(d.publishAt) : null;
         if (!date) {
@@ -231,10 +231,9 @@ var require_calendar = __commonJS({
       return { accounts, upcoming, recent: recent.slice(0, 9) };
     }
     function publishDefaults(doc3, groups, today) {
-      const planned = doc3?.publishAt ? exactDate(doc3.publishAt) : null;
       const group = typeof doc3?.group === "string" ? doc3.group.trim() : "";
       return {
-        defaultDate: planned && planned <= today ? planned : today,
+        defaultDate: today,
         syncGroup: group && groups?.[group]?.backupPath ? group : null
       };
     }
@@ -252,6 +251,21 @@ var require_calendar = __commonJS({
       overviewModel: overviewModel2,
       publishDefaults
     };
+  }
+});
+
+// wechat-limit.cjs
+var require_wechat_limit = __commonJS({
+  "wechat-limit.cjs"(exports, module) {
+    var WECHAT_CONTENT_MAX_CHARS2 = 2e4;
+    var WECHAT_ARTICLES_MAX2 = 8;
+    var WECHAT_TITLE_MAX = 32;
+    var PART_NUMERALS = ["\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u4E03", "\u516B"];
+    function wechatPartTitle3(title, n) {
+      const suffix = `\uFF08${PART_NUMERALS[n - 1] || n}\uFF09`;
+      return Array.from(String(title || "")).slice(0, WECHAT_TITLE_MAX - suffix.length).join("") + suffix;
+    }
+    module.exports = { WECHAT_CONTENT_MAX_CHARS: WECHAT_CONTENT_MAX_CHARS2, WECHAT_ARTICLES_MAX: WECHAT_ARTICLES_MAX2, wechatPartTitle: wechatPartTitle3 };
   }
 });
 
@@ -11954,7 +11968,7 @@ function captureCopy(view, dom) {
 var brokenClipboardAPI = ie && ie_version < 15 || ios && webkit_version < 604;
 handlers.copy = editHandlers.cut = (view, _event) => {
   let event = _event;
-  let sel = view.state.selection, cut2 = event.type == "cut";
+  let sel = view.state.selection, cut3 = event.type == "cut";
   if (sel.empty)
     return;
   let data = brokenClipboardAPI ? null : event.clipboardData;
@@ -11967,7 +11981,7 @@ handlers.copy = editHandlers.cut = (view, _event) => {
   } else {
     captureCopy(view, dom);
   }
-  if (cut2)
+  if (cut3)
     view.dispatch(view.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "cut"));
 };
 function sliceSingleNode(slice2) {
@@ -28189,16 +28203,60 @@ function heatmapHtml(rows, { year, today }) {
   return `<div class="row"><h3>\u53D1\u5E03\u70ED\u529B\u56FE</h3><select id="heatmap-year" aria-label="\u70ED\u529B\u56FE\u5E74\u4EFD">${years.map((y) => `<option ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select></div><p>${summaryText}</p><div class="heatmap-scroll"><div class="heatmap-grid" role="group" aria-label="\u6BCF\u65E5\u53D1\u5E03\u6570\u91CF">${"<span></span>".repeat(c.offset)}${c.days.map((d) => `<button class="heatmap-day level-${Math.min(d.count, 4)} ${d.future ? "future" : ""} ${d.date === today ? "is-today" : ""}" ${d.date === today ? 'aria-current="date"' : ""} data-heat-date="${d.date}" title="${esc2(heatTip(d))}" aria-label="${esc2(heatTip(d).replace(/\n/g, "\uFF0C"))}"></button>`).join("")}</div></div>`;
 }
 
+// ui/accounts.js
+function normalizeAccountMode(mode) {
+  const m = String(mode || "").trim().toLowerCase();
+  return m === "x" ? "x" : "xhs";
+}
+function accountModeLabel(mode) {
+  return normalizeAccountMode(mode) === "x" ? "X" : "\u5C0F\u7EA2\u4E66";
+}
+function accountModeOf(list2, id) {
+  const acc = (list2 || []).find((a) => a.id === id);
+  return normalizeAccountMode(acc?.mode);
+}
+function sameAccount(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const key = (id) => {
+    if (id === "AI" || id.endsWith("_AI")) return "AI";
+    if (id === "Dev" || id.endsWith("_Dev")) return "Dev";
+    return id;
+  };
+  return key(a) === key(b);
+}
+function accountOf(list2, id) {
+  return (list2 || []).find((a) => sameAccount(a.id, id));
+}
+function accountInitial(label) {
+  const s = String(label || "?").trim();
+  return Array.from(s)[0] || "?";
+}
+function accountLabelOf(list2, id) {
+  return (list2 || []).find((a) => a.id === id)?.label || String(id || "").replace(/_/g, " ");
+}
+function accountAvatarHtml(a, extraClass = "") {
+  if (a.avatar) {
+    const src = assetUrl("inkasset://vault/" + encodeURIComponent(a.avatar));
+    return `<img class="account-avatar-img ${extraClass}" src="${esc2(src)}" alt="" draggable="false">`;
+  }
+  return `<span class="account-avatar-fallback ${extraClass}" aria-hidden="true">${esc2(accountInitial(a.label))}</span>`;
+}
+
 // ui/topics-view.js
 function topicsShellHtml(hasAccount) {
   return hasAccount ? `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7075\u611F\u5E93</h1></div></header><section class="dashboard topic-dashboard"><div class="topic-composer"><textarea id="topic-input" rows="5" placeholder="\u8BB0\u4E0B\u7075\u611F\u2026 \u652F\u6301 Markdown"></textarea><div class="topic-composer-bar"><span class="muted">Markdown \xB7 \u2318/Ctrl + Enter \u4FDD\u5B58</span><button type="button" id="topic-save" class="primary">\u8BB0\u4E0B</button></div></div><div class="topic-grid" id="topic-grid"><p class="muted">\u52A0\u8F7D\u4E2D\u2026</p></div></section>` : `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7075\u611F\u5E93</h1></div></header><section class="dashboard"><div class="empty-state"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8BF7\u5148\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></div></section>`;
 }
-function topicCardsHtml(list2) {
+function topicCardsHtml(list2, accounts) {
+  const owner = (t) => {
+    const a = accountOf(accounts, t.account);
+    return a ? `<span class="topic-account"><span class="topic-avatar">${accountAvatarHtml(a)}</span><span>${esc2(a.label)}</span></span>` : "";
+  };
   return list2.map((t) => {
     const when = t.updated ? new Date(t.updated).toLocaleString("zh-CN") : "";
     const md = typeof t.body === "string" ? t.body : "";
     const plain = md.replace(/\r\n/g, "\n").replace(/^#{1,6}\s+/gm, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^>\s?/gm, "").replace(/^[-*+]\s+/gm, "\u2022 ").trim();
-    return `<div class="result-card topic-card" data-topic="${esc2(t.path)}"><div class="topic-card-head"><time datetime="${esc2(t.updated || "")}">${esc2(when)}</time><div class="topic-card-actions"><button type="button" class="ghost icon-btn" data-write-topic="${esc2(t.path)}" title="\u5199\u6210\u6587\u7AE0" aria-label="\u5199\u6210\u6587\u7AE0">${I.pen({ size: 15 })}</button><button type="button" class="ghost icon-btn danger" data-delete-topic="${esc2(t.path)}" title="\u5220\u9664\u7075\u611F" aria-label="\u5220\u9664\u7075\u611F">${I.trash({ size: 15 })}</button></div></div><div class="topic-card-body" data-open-topic="${esc2(t.path)}" role="button" tabindex="0">${plain ? esc2(plain) : '<span class="muted">\uFF08\u7A7A\uFF09</span>'}</div></div>`;
+    return `<div class="result-card topic-card" data-topic="${esc2(t.path)}"><div class="topic-card-head${owner(t) ? " has-account" : ""}">${owner(t)}<time datetime="${esc2(t.updated || "")}">${esc2(when)}</time><div class="topic-card-actions"><button type="button" class="ghost icon-btn" data-write-topic="${esc2(t.path)}" title="\u5199\u6210\u6587\u7AE0" aria-label="\u5199\u6210\u6587\u7AE0">${I.pen({ size: 15 })}</button><button type="button" class="ghost icon-btn danger" data-delete-topic="${esc2(t.path)}" title="\u5220\u9664\u7075\u611F" aria-label="\u5220\u9664\u7075\u611F">${I.trash({ size: 15 })}</button></div></div><div class="topic-card-body" data-open-topic="${esc2(t.path)}" role="button" tabindex="0">${plain ? esc2(plain) : '<span class="muted">\uFF08\u7A7A\uFF09</span>'}</div></div>`;
   }).join("") || '<div class="empty-state topic-empty"><img src="assets/empty-topics.png" alt="" class="empty-state-img" /><p class="empty-state-text">\u8FD8\u6CA1\u6709\u7075\u611F\uFF0C\u5728\u4E0A\u65B9\u5199\u4E00\u6761\u5427</p></div>';
 }
 
@@ -28259,43 +28317,6 @@ function formatDelta(n) {
   return (v > 0 ? "+" : "") + v.toLocaleString();
 }
 
-// ui/accounts.js
-function normalizeAccountMode(mode) {
-  const m = String(mode || "").trim().toLowerCase();
-  return m === "x" ? "x" : "xhs";
-}
-function accountModeLabel(mode) {
-  return normalizeAccountMode(mode) === "x" ? "X" : "\u5C0F\u7EA2\u4E66";
-}
-function accountModeOf(list2, id) {
-  const acc = (list2 || []).find((a) => a.id === id);
-  return normalizeAccountMode(acc?.mode);
-}
-function sameAccount(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const key = (id) => {
-    if (id === "AI" || id.endsWith("_AI")) return "AI";
-    if (id === "Dev" || id.endsWith("_Dev")) return "Dev";
-    return id;
-  };
-  return key(a) === key(b);
-}
-function accountInitial(label) {
-  const s = String(label || "?").trim();
-  return Array.from(s)[0] || "?";
-}
-function accountLabelOf(list2, id) {
-  return (list2 || []).find((a) => a.id === id)?.label || String(id || "").replace(/_/g, " ");
-}
-function accountAvatarHtml(a, extraClass = "") {
-  if (a.avatar) {
-    const src = assetUrl("inkasset://vault/" + encodeURIComponent(a.avatar));
-    return `<img class="account-avatar-img ${extraClass}" src="${esc2(src)}" alt="" draggable="false">`;
-  }
-  return `<span class="account-avatar-fallback ${extraClass}" aria-hidden="true">${esc2(accountInitial(a.label))}</span>`;
-}
-
 // ui/dashboard-view.js
 function dashboardModel(st, { account: account2, sort, selected, xMode }) {
   const rows = st.metrics.filter((r) => sameAccount(r["\u8D26\u53F7"], account2));
@@ -28328,7 +28349,7 @@ function dashboardModel(st, { account: account2, sort, selected, xMode }) {
   ];
   const allowedSort = new Set(sortKeys.map(([k]) => k));
   let metricsSort2 = sort;
-  if (!allowedSort.has(metricsSort2)) metricsSort2 = xMode ? "\u66DD\u5149" : "\u9605\u8BFB";
+  if (!allowedSort.has(metricsSort2)) metricsSort2 = "\u65E5\u671F";
   const sorted = [...rows].sort((a, b) => {
     if (metricsSort2 === "\u65E5\u671F")
       return String(b["\u65E5\u671F"] || "").localeCompare(String(a["\u65E5\u671F"] || ""));
@@ -28960,6 +28981,10 @@ function openBackupSync(plan, { api: api2, toast: toast2, applyAccountState: app
 }
 
 // ui/draft-projects.js
+function accountBadgeHtml(owner, accounts = []) {
+  const a = accountOf(accounts, owner);
+  return a ? `<span class="doc-account">${accountAvatarHtml(a)}</span>` : "";
+}
 var PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u8349\u7A3F";
 var LEGACY_PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u6587\u7AE0";
 var X_TITLE_MAX = 40;
@@ -29011,13 +29036,18 @@ function groupDraftsByProject(docs, emptyProjects = []) {
   const projects = [...map2.entries()].sort((a, b) => a[0].localeCompare(b[0], "zh")).map(([name, list2]) => ({ name, docs: list2 }));
   return { ungrouped, projects };
 }
-function draftDocButtonHtml(d, selectedId) {
+function draftDocButtonHtml(d, selectedId, lead = "") {
   const updated = d.updated ? new Date(d.updated).toLocaleDateString("zh-CN") : "";
   const words = (d.body || "").length;
   const meta = updated ? `${updated} \xB7 ${fmtCount(words)} \u5B57` : `${fmtCount(words)} \u5B57`;
-  return `<button type="button" class="doc ${selectedId === d.id ? "selected" : ""}" draggable="true" data-id="${esc2(d.id)}"><span>${esc2(draftDisplayTitle(d.title))}</span><small>${esc2(meta)}</small></button>`;
+  const cls = ["doc", lead && "has-account", selectedId === d.id && "selected"].filter(Boolean).join(" ");
+  return `<button type="button" class="${cls}" draggable="true" data-id="${esc2(d.id)}">${lead}<span>${esc2(draftDisplayTitle(d.title))}</span><small>${esc2(meta)}</small></button>`;
 }
 function draftsSidebarHtml(docs, selectedId, folderIcons, opts = {}) {
+  if (opts.flat) {
+    if (!docs.length) return '<p class="muted">\u4ECE\u4E00\u4E2A\u60F3\u6CD5\u5F00\u59CB\u3002</p>';
+    return docs.map((d) => draftDocButtonHtml(d, selectedId, accountBadgeHtml(d.account, opts.accounts))).join("");
+  }
   const collapsed = new Set(opts.collapsed || []);
   const { ungrouped, projects } = groupDraftsByProject(
     docs,
@@ -29050,7 +29080,8 @@ function chipHtml(item, kind, view) {
     return `<button type="button" class="cal-chip is-published" data-cal-published="${esc2(item.path)}" title="${esc2(name)}">${view.all ? avatar(avatarOf(view.accounts, item.account), "cal-avatar") : ""}${text}</button>`;
   const late = kind === "planned" && item.overdue;
   const attr = kind === "planned" ? "data-cal-draft" : "data-cal-unscheduled";
-  return `<button type="button" class="cal-chip is-${kind}${late ? " is-late" : ""}" ${attr}="${esc2(item.id)}" draggable="${working ? "false" : "true"}"${working ? " disabled" : ""} title="${esc2(name)}">${view.all && kind === "planned" ? avatar(avatarOf(view.accounts, item.account), "cal-avatar") : ""}${text}${late ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
+  const tip = kind === "unscheduled" ? `${name}\uFF1A\u62D6\u5230\u67D0\u4E00\u5929\uFF0C\u6216\u70B9\u8FD9\u91CC\u9009\u65E5\u671F` : name;
+  return `<button type="button" class="cal-chip is-${kind}${late ? " is-late" : ""}" ${attr}="${esc2(item.id)}" draggable="${working ? "false" : "true"}"${working ? " disabled" : ""} title="${esc2(tip)}">${view.all && kind === "planned" ? avatar(avatarOf(view.accounts, item.account), "cal-avatar") : ""}${text}${late ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
 }
 function gridHtml(model, view) {
   const cells = [];
@@ -29068,7 +29099,7 @@ function gridHtml(model, view) {
   while (cells.length % 7) cells.push(blank());
   return cells.join("");
 }
-function dayCardHtml(day, view, canPick) {
+function dayPopHtml(day, view, canPick) {
   const planned = day.items.filter((it) => it.kind === "planned");
   const published = day.items.filter((it) => it.kind === "published");
   const count = [
@@ -29079,11 +29110,11 @@ function dayCardHtml(day, view, canPick) {
     const working = view.busy?.id === it.id;
     const off = working ? " disabled" : "";
     const status = working ? view.busy.kind === "publish" ? "\u6B63\u5728\u53D1\u5E03\u2026" : "\u6B63\u5728\u6392\u671F\u2026" : "";
-    return `<div class="cal-row">${chipHtml(it, "planned", view)}${status ? `<span class="cal-status">${status}</span>` : ""}<span class="cal-grow"></span><button type="button" data-cal-reschedule="${esc2(it.id)}"${off}>\u6539\u671F</button><button type="button" data-cal-unschedule="${esc2(it.id)}"${off}>\u53D6\u6D88\u6392\u671F</button><button type="button" class="primary" data-cal-publish="${esc2(it.id)}"${off}>\u53D1\u5E03</button></div>`;
+    return `<div class="cal-row">${chipHtml(it, "planned", view)}${status ? `<span class="cal-status">${status}</span>` : ""}<span class="cal-row-actions"><button type="button" data-cal-reschedule="${esc2(it.id)}"${off}>\u6539\u671F</button><button type="button" data-cal-unschedule="${esc2(it.id)}"${off}>\u53D6\u6D88\u6392\u671F</button><button type="button" class="primary" data-cal-publish="${esc2(it.id)}"${off}>\u53D1\u5E03</button></span></div>`;
   }).join("");
   const done = published.map((it) => `<div class="cal-row">${chipHtml(it, "published", view)}</div>`).join("");
   const body = rows && done ? `${rows}<div class="cal-day-group-title">\u5DF2\u53D1\u5E03</div>${done}` : rows || done || '<p class="cal-empty">\u8FD8\u6CA1\u6709\u5B89\u6392</p>';
-  return `<div class="cal-day-card"><div class="cal-day-head"><div class="cal-day-title"><strong>${(0, import_calendar3.monthDay)(day.date)}</strong><span>\u5468${import_calendar3.WEEKDAYS[day.weekday]}</span>${count ? `<span class="cal-count">${count}</span>` : ""}</div><div class="cal-day-actions">${canPick ? `<button type="button" data-cal-pick>\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929</button>` : ""}<button type="button" class="ghost" data-cal-clear>\u53D6\u6D88\u9009\u62E9</button></div></div>${body}</div>`;
+  return `<div class="cal-day-title"><strong>${(0, import_calendar3.monthDay)(day.date)}</strong><span>\u5468${import_calendar3.WEEKDAYS[day.weekday]}</span>${count ? `<span class="cal-count">${count}</span>` : ""}</div>${body}${canPick ? '<div class="cal-day-actions"><button type="button" data-cal-pick>\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929</button></div>' : ""}`;
 }
 function trayHtml(model, view) {
   const list2 = model.unscheduled;
@@ -29099,15 +29130,12 @@ function trayHtml(model, view) {
     const a = avatarOf(view.accounts, g.id);
     return `<div class="cal-tray-group"><div class="cal-group-line">${avatar(a, "cal-avatar-lg")}<span>${esc2(a?.label || accountLabelOf(view.accounts, g.id))} \xB7 ${fmtCount(g.items.length)} \u7BC7</span></div><div class="cal-tray-chips">${g.items.map((d) => chipHtml(d, "unscheduled", view)).join("")}</div></div>`;
   }).join("") : `<div class="cal-tray-chips">${list2.map((d) => chipHtml(d, "unscheduled", view)).join("")}</div>`;
-  const hint = view.selected ? "\u62D6\u5230\u67D0\u4E00\u5929\uFF0C\u6216\u70B9\u65E5\u5361\u91CC\u7684\u300C\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929\u300D" : "\u62D6\u5230\u67D0\u4E00\u5929\u5B8C\u6210\u6392\u671F";
-  return `<div class="cal-tray${list2.length ? "" : " is-empty"}"><div class="cal-tray-head"><strong>\u672A\u6392\u671F</strong><span class="cal-count">${fmtCount(list2.length)} \u7BC7\u8349\u7A3F</span><span class="cal-hint">${hint}</span></div>${body}</div>`;
+  return `<div class="cal-tray${list2.length ? "" : " is-empty"}"><div class="cal-tray-head"><strong>\u672A\u6392\u671F</strong><span class="cal-count">${fmtCount(list2.length)} \u7BC7\u8349\u7A3F</span>${list2.length ? '<span class="cal-hint">\u62D6\u5230\u67D0\u4E00\u5929\uFF0C\u6216\u70B9\u8349\u7A3F\u9009\u65E5\u671F</span>' : ""}</div>${body}</div>`;
 }
 function calendarHtml(model, view) {
-  const scope = view.all ? "all" : "account";
-  const seg = (key, label) => `<button type="button" data-cal-scope="${key}" class="${scope === key ? "active" : ""}" aria-pressed="${scope === key}">${esc2(label)}</button>`;
   const legend = `<div class="cal-legend"><span><i class="cal-dot is-published"></i>\u5DF2\u53D1\u5E03 ${fmtCount(model.published)}</span><span><i class="cal-dot is-planned"></i>\u8BA1\u5212 ${fmtCount(model.planned)}</span>${model.undated ? `<span class="cal-undated" title="\u6709 ${fmtCount(model.undated)} \u7BC7\u5DF2\u53D1\u5E03\u6587\u7AE0\u6CA1\u586B\u53D1\u5E03\u65F6\u95F4\uFF0C\u4E0D\u8FDB\u65E5\u5386">\u672A\u586B\u53D1\u5E03\u65F6\u95F4 ${fmtCount(model.undated)}</span>` : ""}</div>`;
-  const day = model.days.find((d) => d.date === view.selected);
-  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u65E5\u5386</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="\u65E5\u5386\u8303\u56F4">${seg("account", view.scopeLabel)}${seg("all", "\u5168\u90E8\u8D26\u53F7")}</div></div></header><section class="dashboard cal-page"><div class="cal-card"><div class="cal-bar"><div class="cal-month"><button type="button" class="ghost icon-btn" data-cal-shift="-1" aria-label="\u4E0A\u4E2A\u6708" title="\u4E0A\u4E2A\u6708">${I.chevronLeft()}</button><strong>${model.year}\u5E74${model.month}\u6708</strong><button type="button" class="ghost icon-btn" data-cal-shift="1" aria-label="\u4E0B\u4E2A\u6708" title="\u4E0B\u4E2A\u6708">${I.chevronRight()}</button><button type="button" class="ghost cal-today" data-cal-today>\u4ECA\u5929</button></div>${legend}</div>${day ? dayCardHtml(day, view, model.unscheduled.length > 0) : ""}<div class="cal-weekdays" aria-hidden="true">${import_calendar3.WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}</div><div class="cal-grid">${gridHtml(model, view)}</div></div>${trayHtml(model, view)}</section>`;
+  const toggle = `<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="${view.collapsed ? "false" : "true"}">${view.collapsed ? "\u5C55\u5F00" : "\u6536\u8D77"}</button>`;
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u65E5\u5386</h1></div></header><section class="dashboard cal-page${view.collapsed ? " is-collapsed" : ""}"><div class="cal-card"><div class="cal-bar"><div class="cal-month"><button type="button" class="ghost icon-btn" data-cal-shift="-1" aria-label="\u4E0A\u4E2A\u6708" title="\u4E0A\u4E2A\u6708">${I.chevronLeft()}</button><strong>${model.year}\u5E74${model.month}\u6708</strong><button type="button" class="ghost icon-btn" data-cal-shift="1" aria-label="\u4E0B\u4E2A\u6708" title="\u4E0B\u4E2A\u6708">${I.chevronRight()}</button><button type="button" class="ghost cal-today" data-cal-today>\u4ECA\u5929</button></div>${legend}${toggle}</div><div class="cal-weekdays" aria-hidden="true">${import_calendar3.WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}</div><div class="cal-grid">${gridHtml(model, view)}</div></div>${trayHtml(model, view)}</section>`;
 }
 function calendarEmptyHtml() {
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u65E5\u5386</h1></div></header><section class="dashboard cal-page"><p class="cal-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></section>`;
@@ -31668,25 +31696,40 @@ function openMenu(anchor, html2, { width = 280, onClose } = {}) {
   el.style.cssText = `position:fixed;z-index:900;min-width:${width}px;max-width:min(${width + 80}px,92vw);max-height:min(70vh,560px);overflow:auto`;
   el.innerHTML = html2;
   document.body.appendChild(el);
-  const r = anchor.getBoundingClientRect();
-  let left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
-  let top = r.bottom + 6;
-  if (top + 200 > window.innerHeight - 12) top = Math.max(8, r.top - 208);
-  el.style.left = left + "px";
-  el.style.top = top + "px";
+  const place = () => {
+    raf = 0;
+    const r = anchor.getBoundingClientRect();
+    const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
+    let top = r.bottom + 6;
+    const height = el.getBoundingClientRect().height;
+    if (top + height > window.innerHeight - 12)
+      top = Math.max(8, r.top - height - 6, window.innerHeight - 12 - height);
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  };
   const close2 = (e) => {
-    if (e && (e.target === anchor || el.contains(e.target))) return;
+    if (e && (anchor.contains(e.target) || el.contains(e.target))) return;
     destroy();
   };
+  let raf = 0;
+  const follow = () => {
+    if (!raf) raf = requestAnimationFrame(place);
+  };
   const destroy = () => {
+    if (openMenu.close !== destroy) return;
+    openMenu.close = null;
     el.remove();
+    cancelAnimationFrame(raf);
     window.removeEventListener("click", close2, true);
-    window.removeEventListener("resize", destroy);
+    window.removeEventListener("resize", follow);
+    window.removeEventListener("scroll", follow, true);
     openMenu._el = null;
     onClose?.();
   };
+  place();
   window.addEventListener("click", close2, true);
-  window.addEventListener("resize", destroy);
+  window.addEventListener("resize", follow);
+  window.addEventListener("scroll", follow, true);
   openMenu._el = el;
   openMenu.close = destroy;
   return el;
@@ -31697,7 +31740,8 @@ function closeMenu() {
 
 // ui/calendar.js
 var escapeHandler = null;
-var focusSelector = (el) => el.dataset.calScope != null ? `[data-cal-scope="${el.dataset.calScope}"]` : el.dataset.calShift != null ? `[data-cal-shift="${el.dataset.calShift}"]` : el.hasAttribute("data-cal-today") ? "[data-cal-today]" : el.dataset.calDay || el.dataset.calMore ? `[data-cal-day="${el.dataset.calDay || el.dataset.calMore}"]` : "";
+var focusPop = false;
+var focusSelector = (el) => el.dataset.calShift != null ? `[data-cal-shift="${el.dataset.calShift}"]` : el.hasAttribute("data-cal-today") ? "[data-cal-today]" : el.dataset.calDay || el.dataset.calMore ? `[data-cal-day="${el.dataset.calDay || el.dataset.calMore}"]` : "";
 function mountCalendar(root2, deps) {
   const { model, view, on } = deps;
   closeMenu();
@@ -31716,6 +31760,22 @@ function mountCalendar(root2, deps) {
       };
     });
   };
+  const openSchedule = (anchor) => {
+    const menu = openMenu(
+      anchor,
+      '<div class="cal-menu is-date"><label for="cal-schedule-date">\u6392\u5230</label><input id="cal-schedule-date" type="date"></div>',
+      { width: 240 }
+    );
+    const input = menu.querySelector("input");
+    input.focus();
+    const commit = () => {
+      if (!input.value || !input.isConnected) return;
+      closeMenu();
+      on.schedule(anchor.dataset.calUnscheduled, input.value);
+    };
+    input.onchange = commit;
+    input.oninput = commit;
+  };
   const openReschedule = (anchor) => {
     const menu = openMenu(
       anchor,
@@ -31732,14 +31792,30 @@ function mountCalendar(root2, deps) {
     input.onchange = commit;
     input.oninput = commit;
   };
-  root2.onclick = (e) => {
+  const openDayPop = (anchor) => {
+    const day = model.days.find((d) => d.date === view.selected);
+    if (!anchor || !day) return;
+    const menu = openMenu(
+      anchor,
+      dayPopHtml(day, view, model.unscheduled.length > 0),
+      {
+        width: 360,
+        onClose: () => {
+          anchor.classList.remove("is-selected");
+          anchor.querySelector(".cal-day")?.setAttribute("aria-pressed", "false");
+          on.close();
+        }
+      }
+    );
+    menu.classList.add("cal-day-pop");
+    menu.addEventListener("click", dispatch);
+    if (focusPop) menu.querySelector("button")?.focus();
+    focusPop = false;
+  };
+  const dispatch = (e) => {
     const hit = (sel) => e.target.closest(sel);
     const kb = e.detail === 0;
     let el;
-    if (el = hit("[data-cal-scope]")) {
-      if (kb) on.focus(focusSelector(el));
-      return on.scope(el.dataset.calScope);
-    }
     if (el = hit("[data-cal-shift]")) {
       if (kb) on.focus(focusSelector(el));
       return on.shift(+el.dataset.calShift);
@@ -31748,23 +31824,31 @@ function mountCalendar(root2, deps) {
       if (kb) on.focus(focusSelector(el));
       return on.today();
     }
+    if (el = hit("[data-cal-toggle]")) {
+      if (kb) on.focus("[data-cal-toggle]");
+      return on.toggle();
+    }
     if (el = hit("[data-cal-pick]")) return openPicker(el);
-    if (hit("[data-cal-clear]")) return on.select(null);
     if (el = hit("[data-cal-reschedule]")) return openReschedule(el);
     if (el = hit("[data-cal-unschedule]"))
       return on.schedule(el.dataset.calUnschedule, null);
     if (el = hit("[data-cal-publish]")) return on.publish(el.dataset.calPublish);
     if (el = hit(".cal-chip[data-cal-published]"))
       return on.openPublished(el.dataset.calPublished);
-    if (el = hit(".cal-chip[data-cal-draft]")) return on.openDraft(el.dataset.calDraft);
+    if (el = hit(".cal-chip[data-cal-unscheduled]"))
+      return openSchedule(el);
+    if (el = hit(".cal-chip[data-cal-draft]"))
+      return on.openDraft(el.dataset.calDraft);
     if (el = hit("[data-cal-day], [data-cal-more]")) {
       const date = el.dataset.calDay || el.dataset.calMore;
       if (kb) on.focus(`[data-cal-day="${date}"]`);
-      return on.select(view.selected === date ? null : date);
+      focusPop = kb;
+      return on.select(date);
     }
     el = hit(".cal-cell[data-cal-date]");
     if (el) return on.select(el.dataset.calDate);
   };
+  root2.onclick = dispatch;
   root2.querySelectorAll('.cal-chip[draggable="true"]').forEach((b) => {
     b.addEventListener("dragstart", (e) => {
       e.dataTransfer.setData(
@@ -31813,12 +31897,15 @@ function mountCalendar(root2, deps) {
   escapeHandler = (e) => {
     if (e.key !== "Escape" || !$(".cal-page")) return;
     closeMenu();
-    if (!view.selected) return;
-    on.focus(`[data-cal-day="${view.selected}"]`);
+    const open = root2.querySelector(".cal-cell.is-selected");
+    if (!open) return;
+    on.focus(`[data-cal-day="${open.dataset.calDate}"]`);
     on.select(null);
   };
   document.addEventListener("keydown", escapeHandler);
-  if (view.focus) root2.querySelector(view.focus)?.focus();
+  const selected = view.selected ? root2.querySelector(`.cal-cell[data-cal-date="${view.selected}"]`) : null;
+  if (selected) openDayPop(selected);
+  else if (view.focus) root2.querySelector(view.focus)?.focus();
 }
 
 // ui/overview.js
@@ -31839,14 +31926,14 @@ function rowHtml(r, kind, accounts) {
   return `<button type="button" class="ov-row" ${attr}><span class="ov-date">${Number(r.date.slice(5, 7))}/${r.date.slice(8, 10)}</span><span class="ov-weekday">\u5468${import_calendar4.WEEKDAYS[(0, import_calendar4.weekdayIndex)(r.date)]}</span>${avatar2(accounts, r.account, "cal-avatar")}<span class="ov-title">${esc2(r.title)}</span>${r.overdue ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
 }
 function overviewHtml(model, accounts) {
+  const header = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BA9\u6BCF\u4E00\u6B21\u8868\u8FBE\uFF0C\u90FD\u6709\u56DE\u54CD\u3002</h1></div><div class="header-actions"><button type="button" id="refresh-dashboard" class="ghost icon-btn" title="\u4ECE\u78C1\u76D8\u540C\u6B65\u672C\u5730\u6570\u636E" aria-label="\u5237\u65B0">${I.refresh({ size: 18 })}</button></div></header>`;
   if (!model.accounts.length)
-    return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u603B\u89C8</h1></div></header><section class="dashboard ov-page"><p class="cal-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></section>`;
+    return `${header}<section class="dashboard ov-page"><p class="cal-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></section>`;
   const upcoming = model.upcoming.length ? model.upcoming.map((r) => rowHtml(r, "draft", accounts)).join("") : '<p class="cal-empty">\u63A5\u4E0B\u6765 14 \u5929\u6CA1\u6709\u8BA1\u5212\u53D1\u5E03\u7684\u8349\u7A3F</p>';
   const recent = model.recent.length ? model.recent.map((r) => rowHtml(r, "published", accounts)).join("") : '<p class="cal-empty">\u8FD8\u6CA1\u6709\u53D1\u5E03\u8BB0\u5F55</p>';
-  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u603B\u89C8</h1></div></header><section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">\u63A5\u4E0B\u6765 14 \u5929<span class="cal-count">${fmtCount(model.upcoming.length)} \u7BC7\u8BA1\u5212</span><button type="button" class="ghost" data-cal-board>\u67E5\u770B\u6392\u671F\u770B\u677F</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">\u6700\u8FD1\u53D1\u5E03</h3>${recent}</div></div></section>`;
+  return `${header}<section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">\u63A5\u4E0B\u6765 14 \u5929<span class="cal-count">${fmtCount(model.upcoming.length)} \u7BC7\u8BA1\u5212</span><button type="button" class="ghost" data-cal-board>\u67E5\u770B\u6392\u671F\u770B\u677F</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">\u6700\u8FD1\u53D1\u5E03</h3>${recent}</div></div></section>`;
 }
-function mountOverview(root2, { model, accounts, on }) {
-  root2.innerHTML = overviewHtml(model, accounts);
+function bindOverview(root2, on) {
   root2.onclick = (e) => {
     const el = e.target.closest(
       "[data-cal-account], [data-cal-draft], [data-cal-published], [data-cal-board]"
@@ -31857,6 +31944,42 @@ function mountOverview(root2, { model, accounts, on }) {
     if (el.hasAttribute("data-cal-draft")) return on.openDraft(el.dataset.calDraft);
     on.openPublished(el.dataset.calPublished);
   };
+}
+
+// ui/sidebar-view.js
+function accountBarHtml(accounts, scope, account2) {
+  const avatars = accounts.map((a) => {
+    const on = scope !== "all" && sameAccount(account2, a.id);
+    return `<button type="button" class="account-avatar-btn ${on ? "active" : ""}" data-account="${esc2(a.id)}" title="${esc2(a.label)}" aria-label="${esc2(a.label)}">${accountAvatarHtml(a)}</button>`;
+  }).join("");
+  return `<button type="button" class="account-avatar-btn account-all-btn ${scope === "all" ? "active" : ""}" data-scope="all" title="\u603B\u89C8" aria-label="\u603B\u89C8" aria-pressed="${scope === "all"}">${I.overview({ size: 18 })}</button>${avatars || `<p class="account-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p>`}`;
+}
+function sidebarHtml(v) {
+  const { scope, page: page2, publishedBack: back } = v;
+  const chosen = (id) => page2 === id || page2 === "published-preview" && back === id ? "chosen" : "";
+  const nav2 = [
+    ["dashboard", "\u4EEA\u8868\u76D8", I.dashboard()],
+    ["calendar", "\u65E5\u5386", I.calendar()],
+    ["topics", "\u7075\u611F\u5E93", I.lightbulb()],
+    ["materials", "\u7D20\u6750\u5E93", I.library()]
+  ].map(
+    ([id, label, icon2]) => `<button data-page="${id}" class="${chosen(id)}">${icon2} <span>${label}</span></button>`
+  ).join("");
+  return `<aside class="sidebar"><div class="account">${accountBarHtml(v.accounts, scope, v.account)}</div><nav>${nav2}<button data-page="settings" class="${page2 === "settings" || page2 === "account" ? "chosen" : ""}">${I.settings()} <span>\u8BBE\u7F6E</span></button></nav><div class="list-head">\u6211\u7684\u8349\u7A3F <span class="list-head-actions"><button type="button" id="new-folder" title="\u65B0\u5EFA\u6587\u4EF6\u5939" aria-label="\u65B0\u5EFA\u6587\u4EF6\u5939"${scope === "all" ? " hidden" : ""}>${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="\u65B0\u5EFA\u6587\u7AE0" aria-label="\u65B0\u5EFA\u6587\u7AE0">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(v.docs, v.selectedId, v.folderIcons, v.draftOpts)}</div></aside>`;
+}
+
+// ui/scope.js
+function inScope(scope, account2, owner) {
+  return scope === "all" || sameAccount(account2, owner);
+}
+function sidebarDrafts(docs, { scope, account: account2 }) {
+  const list2 = (docs || []).filter(
+    (d) => d.status !== "final" && d.status !== "archive" && inScope(scope, account2, d.account)
+  );
+  if (scope !== "all") return list2;
+  return list2.sort(
+    (a, b) => String(b.updated || "").localeCompare(String(a.updated || ""))
+  );
 }
 
 // ui/dialog.js
@@ -31969,6 +32092,32 @@ function askAccountMode() {
         done(null);
       }
     });
+  });
+}
+function askAccount(title, accounts) {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-pick-dialog"><h2>${esc2(title)}</h2><div class="account-pick-list">${accounts.map(
+      (a) => `<button type="button" class="account-pick-item" data-pick-account="${esc2(a.id)}">${accountAvatarHtml(a)}<span>${esc2(a.label)}</span></button>`
+    ).join("")}</div></div>`;
+    document.body.append(m);
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    m.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick-account]");
+      if (b) return done(b.dataset.pickAccount);
+      if (e.target === m) done(null);
+    });
+    m.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    m.querySelector("[data-pick-account]")?.focus();
   });
 }
 function askConfirm(title, message) {
@@ -32192,6 +32341,7 @@ function resolveBackupPlan(st, { paths, account: account2, preview, label: label
 }
 
 // ui/publish.js
+var import_wechat_limit = __toESM(require_wechat_limit());
 async function publishHTMLInner(md, opts = {}) {
   const sans = WECHAT_SANS_PUBLISH;
   const theme = WECHAT_BLOCK_THEME;
@@ -32372,7 +32522,87 @@ function pushedDraftMessage(result) {
       images += result.gifCount ? `\uFF0C${fmtCount(result.gifFailed)} \u5F20\u4E0A\u4F20\u5931\u8D25\u3001\u5DF2\u6539\u4E3A\u9759\u6001\u56FE` : `\uFF0C\u5176\u4E2D ${fmtCount(result.gifFailed)} \u5F20\u52A8\u56FE\u4E0A\u4F20\u5931\u8D25\u3001\u5DF2\u6539\u4E3A\u9759\u6001\u56FE`;
     images += "\uFF09";
   }
-  return `\u5DF2\u63A8\u9001\u5230\u8349\u7A3F\u7BB1\u300C${result?.title || ""}\u300D${images}`;
+  const name = result?.partCount > 1 ? `\u300C${(0, import_wechat_limit.wechatPartTitle)(result.title, 1)}\u300D\u7B49 ${fmtCount(result.partCount)} \u6761\u8349\u7A3F` : `\u300C${result?.title || ""}\u300D`;
+  return `\u5DF2\u63A8\u9001\u5230\u8349\u7A3F\u7BB1${name}${images}`;
+}
+
+// ui/wechat-split.js
+var import_wechat_limit2 = __toESM(require_wechat_limit());
+var IMG_SRC_ESTIMATE = 110;
+var BUDGET_SLACK = 500;
+function findCut(blocks, start, i, budget, ok) {
+  let acc = 0;
+  for (let j = i; j > start; j--) {
+    acc += blocks[j].est;
+    if (acc > budget) break;
+    if (ok(blocks[j])) return j;
+  }
+  return -1;
+}
+function cut2(blocks, budget) {
+  const parts = [];
+  let start = 0;
+  let sum = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (i > start && sum + blocks[i].est > budget) {
+      let c = findCut(blocks, start, i, budget, (x) => x.h1);
+      if (c < 0) c = findCut(blocks, start, i, budget, (x) => x.h2);
+      if (c < 0) c = i;
+      parts.push(Array.from({ length: c - start }, (_, k) => start + k));
+      start = c;
+      sum = blocks.slice(c, i + 1).reduce((s, x) => s + x.est, 0);
+      continue;
+    }
+    sum += blocks[i].est;
+  }
+  parts.push(Array.from({ length: blocks.length - start }, (_, k) => start + k));
+  return parts;
+}
+function packBlocks(blocks, budget) {
+  if (blocks.some((x) => x.est > budget))
+    return { parts: null, oversize: true, tooMany: false };
+  if (blocks.reduce((s, x) => s + x.est, 0) <= budget)
+    return { parts: [blocks.map((_, k) => k)], oversize: false, tooMany: false };
+  const parts = cut2(blocks, budget);
+  return parts.length > import_wechat_limit2.WECHAT_ARTICLES_MAX ? { parts: null, oversize: false, tooMany: true } : { parts, oversize: false, tooMany: false };
+}
+var WECHAT_SPLIT_STOP = {
+  oversize: `\u6709\u4E00\u6BB5\u5185\u5BB9\u672C\u8EAB\u8D85\u8FC7 ${import_wechat_limit2.WECHAT_CONTENT_MAX_CHARS / 1e4} \u4E07\u5B57\u7B26\uFF08\u5FAE\u4FE1\u5355\u7BC7\u4E0A\u9650\uFF09\uFF0C\u62C6\u5F00\u540E\u518D\u63A8\u9001`,
+  tooMany: `\u6B63\u6587\u592A\u957F\uFF0C\u6700\u591A\u5206\u6210 ${import_wechat_limit2.WECHAT_ARTICLES_MAX} \u7BC7\uFF0C\u8BF7\u62C6\u5F00\u540E\u5206\u4E24\u6B21\u63A8\u9001`
+};
+var PART_NOTE = '<p style="text-align:center;color:#888;font-size:13px;margin:24px 0 0;">\uFF08\u672A\u5B8C\u5F85\u7EED\uFF0C\u89C1\u4E0B\u4E00\u7BC7\uFF09</p>';
+function splitWechatHTML(html2) {
+  const source = String(html2 || "");
+  const doc3 = new DOMParser().parseFromString(source, "text/html");
+  const wrap2 = doc3.body.children.length === 1 && doc3.body.firstElementChild.tagName === "SECTION" ? doc3.body.firstElementChild : null;
+  const nodes = [...(wrap2 || doc3.body).childNodes].filter(
+    (n) => n.nodeType !== 3 || n.textContent.trim()
+  );
+  const box = doc3.createElement("div");
+  const htmlOf = (n) => {
+    box.replaceChildren(n.cloneNode(true));
+    return box.innerHTML;
+  };
+  const blocks = nodes.map((n) => {
+    let est = htmlOf(n).length;
+    for (const img of n.nodeType === 1 ? n.querySelectorAll("img") : [])
+      est += IMG_SRC_ESTIMATE - (img.getAttribute("src") || "").length;
+    const starts = (tag2, alt) => n.nodeType === 1 && (n.tagName === tag2 || !!n.querySelector(`img[alt="${alt}"]`));
+    return { est, h1: starts("H1", "\u4E00\u7EA7\u6807\u9898"), h2: starts("H2", "\u4E8C\u7EA7\u6807\u9898") };
+  });
+  const wrapTag = wrap2 ? htmlOf(wrap2.cloneNode(false)) : "";
+  const open = wrapTag.replace(/<\/\w+>$/, "");
+  const close2 = wrapTag.slice(open.length);
+  const budget = import_wechat_limit2.WECHAT_CONTENT_MAX_CHARS - BUDGET_SLACK - open.length - close2.length - PART_NOTE.length;
+  const packed = packBlocks(blocks, budget);
+  if (packed.oversize || packed.tooMany)
+    return { htmls: [], oversize: packed.oversize, tooMany: packed.tooMany };
+  if (packed.parts.length === 1)
+    return { htmls: [source], oversize: false, tooMany: false };
+  const htmls = packed.parts.map(
+    (part, i) => open + part.map((k) => htmlOf(nodes[k])).join("") + (i < packed.parts.length - 1 ? PART_NOTE : "") + close2
+  );
+  return { htmls, oversize: false, tooMany: false };
 }
 
 // ui/import-match.js
@@ -32526,7 +32756,10 @@ function libraryHtml({
     for (const t of it.articles) if (!titles.includes(t)) titles.push(t);
   const isImages = tab2 === "images";
   const seg = (key, label, n) => `<button type="button" class="${tab2 === key ? "active" : ""}" data-lib-tab="${key}" aria-pressed="${tab2 === key}">${label}${segCountHtml(n)}</button>`;
-  const options2 = isImages ? [["", "\u5168\u90E8\u914D\u56FE"], ...titles.map((t) => [t, t])] : [["all", "\u5168\u90E8\u7D20\u6750"], ...drafts.map((d) => [d.id, d.title])];
+  const options2 = isImages ? [["", "\u5168\u90E8\u914D\u56FE"], ...titles.map((t) => [t, t])] : [
+    ["all", "\u5168\u90E8\u7D20\u6750"],
+    ...drafts.map((d) => [d.id, d.accountName ? `${d.accountName} \xB7 ${d.title}` : d.title])
+  ];
   const value = isImages ? imageFilter : fileFilter;
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7D20\u6750\u5E93</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="\u7D20\u6750\u5E93\u5206\u680F">${seg("images", "\u914D\u56FE", images.length)}${seg("files", "\u7D20\u6750", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "\u6309\u6587\u7AE0\u7B5B\u9009\u914D\u56FE" : "\u6309\u6587\u7AE0\u7B5B\u9009\u7D20\u6750"}">${options2.map(([v, label], i) => `<option value="${esc2(v)}"${i > 0 && v === value ? " selected" : ""}>${esc2(label)}</option>`).join("")}</select>${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} \u4E0A\u4F20\u7D20\u6750</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
 }
@@ -32617,9 +32850,13 @@ function fileTime(rel) {
 function articleTime(a) {
   return Date.parse(a.updated || a.fields?.["\u53D1\u5E03\u65F6\u95F4"] || "") || 0;
 }
-function galleryImages(st, account2) {
+function galleryImages(st, account2, accounts = []) {
+  const all = account2 === "all";
+  const labelOf = (id) => accountOf(accounts, id)?.label || accountLabelOf(accounts, id);
+  const inScope2 = (id) => all || sameAccount(id, account2);
   const map2 = /* @__PURE__ */ new Map();
-  const collect = (body, title, at) => {
+  const collect = (body, title, at, owner) => {
+    const name = all && title ? `${labelOf(owner)} \xB7 ${title}` : title;
     for (const enc of bodyImageRefs(body)) {
       const rel = decodeURIComponent(enc);
       let item = map2.get(rel);
@@ -32635,15 +32872,15 @@ function galleryImages(st, account2) {
         map2.set(rel, item);
       }
       if (!item.time && at) item.time = at;
-      if (title && !item.articles.includes(title)) item.articles.push(title);
+      if (name && !item.articles.includes(name)) item.articles.push(name);
     }
   };
   for (const d of st.documents || [])
-    if (sameAccount(d.account, account2))
-      collect(d.body, d.title, articleTime(d));
+    if (inScope2(d.account))
+      collect(d.body, d.title, articleTime(d), d.account);
   for (const a of st.archives || [])
-    if (sameAccount(a.account, account2))
-      collect(a.body, a.title, articleTime(a));
+    if (inScope2(a.account))
+      collect(a.body, a.title, articleTime(a), a.account);
   return [...map2.values()].sort(
     (a, b) => b.time - a.time || a.path.localeCompare(b.path)
   );
@@ -33489,7 +33726,7 @@ var saveProfileEditor = null;
 var composer = null;
 var accountDetailTab = "detail";
 var heatmapYear = (/* @__PURE__ */ new Date()).getFullYear();
-var metricsSort = "\u9605\u8BFB";
+var metricsSort = "\u65E5\u671F";
 var publishedSelection = /* @__PURE__ */ new Set();
 var materialsFilter = "all";
 var galleryFilter = "";
@@ -33576,9 +33813,18 @@ var draftProjects = [];
 var calBusy = null;
 var calYear = 0;
 var calMonth = 0;
-var calScope = "account";
 var calSelected = null;
 var calFocus = "";
+var calCollapsed = loadCalCollapsed();
+var accountScope = "account";
+var isAllScope = () => accountScope === "all";
+function loadCalCollapsed() {
+  try {
+    return localStorage.getItem("inkdesk-calendar-collapsed") === "1";
+  } catch {
+    return false;
+  }
+}
 var publishedBack = "dashboard";
 var collapsedProjects = /* @__PURE__ */ new Set();
 var streamText = "";
@@ -33614,6 +33860,7 @@ async function openAccountDetail(accountId, tab2 = "detail") {
   if (page === "account" && saveProfileEditor && !await saveProfileEditor())
     return;
   account = accountId;
+  accountScope = "account";
   accountDetailTab = tab2;
   page = "account";
   render2();
@@ -33753,7 +34000,12 @@ function changed() {
   ensureXDocTitle();
   docStore.markChanged();
 }
-function newDoc() {
+async function newDoc() {
+  if (isAllScope()) {
+    const picked = await askAccount("\u65B0\u5EFA\u6587\u7AE0\u5230\u54EA\u4E2A\u8D26\u53F7", accountList());
+    if (!picked) return;
+    await switchAccount(picked);
+  }
   if (!account) return toast("\u8BF7\u5148\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7");
   const d = {
     id: crypto.randomUUID(),
@@ -33812,14 +34064,18 @@ function render2() {
     previewDocId = null;
   }
   if (page !== "published-preview") publishedPreview = null;
-  $("#app").innerHTML = `<aside class="sidebar"><div class="account">${accountList().map(
-    (a) => `<button type="button" class="account-avatar-btn ${sameAccount(account, a.id) ? "active" : ""}" data-account="${esc2(a.id)}" title="${esc2(a.label)}" aria-label="${esc2(a.label)}">${accountAvatarHtml(a)}</button>`
-  ).join("") || `<p class="account-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p>`}</div><nav><button data-page="overview" class="${page === "overview" || page === "published-preview" && publishedBack === "overview" ? "chosen" : ""}">${I.overview()} <span>\u603B\u89C8</span></button><button data-page="dashboard" class="${page === "dashboard" || page === "published-preview" && publishedBack === "dashboard" ? "chosen" : ""}">${I.dashboard()} <span>\u4EEA\u8868\u76D8</span></button><button data-page="calendar" class="${page === "calendar" || page === "published-preview" && publishedBack === "calendar" ? "chosen" : ""}">${I.calendar()} <span>\u65E5\u5386</span></button><button data-page="topics" class="${page === "topics" ? "chosen" : ""}">${I.lightbulb()} <span>\u7075\u611F\u5E93</span></button><button data-page="materials" class="${page === "materials" ? "chosen" : ""}">${I.library()} <span>\u7D20\u6750\u5E93</span></button><button data-page="settings" class="${page === "settings" || page === "account" ? "chosen" : ""}">${I.settings()} <span>\u8BBE\u7F6E</span></button></nav><div class="list-head">\u6211\u7684\u8349\u7A3F <span class="list-head-actions"><button type="button" id="new-folder" title="\u65B0\u5EFA\u6587\u4EF6\u5939" aria-label="\u65B0\u5EFA\u6587\u4EF6\u5939">${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="\u65B0\u5EFA\u6587\u7AE0" aria-label="\u65B0\u5EFA\u6587\u7AE0">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(
-    state.documents.filter(
-      (d) => sameAccount(d.account, account) && d.status !== "final" && d.status !== "archive"
-    ),
-    current?.id,
-    {
+  $("#app").innerHTML = sidebarHtml({
+    scope: accountScope,
+    account,
+    accounts: accountList(),
+    page,
+    publishedBack,
+    docs: sidebarDrafts(state.documents, {
+      scope: accountScope,
+      account
+    }),
+    selectedId: current?.id,
+    folderIcons: {
       closed: I.folderClosed({
         size: 14,
         stroke: 1.75,
@@ -33831,15 +34087,14 @@ function render2() {
         className: "docs-project-icon"
       })
     },
-    { collapsed: collapsedProjects, projects: draftProjects }
-  )}</div></aside><main id="main"></main><div class="workspace-resizer hidden" id="workspace-resizer" title="\u62D6\u52A8\u8C03\u6574\u5BBD\u5EA6"></div><aside class="assistant hidden" id="rail"></aside>`;
+    draftOpts: isAllScope() ? { flat: true, accounts: accountList() } : { collapsed: collapsedProjects, projects: draftProjects }
+  }) + `<main id="main"></main><div class="workspace-resizer hidden" id="workspace-resizer" title="\u62D6\u52A8\u8C03\u6574\u5BBD\u5EA6"></div><aside class="assistant hidden" id="rail"></aside>`;
   unmountAster?.();
   unmountAster = null;
   clearAsterRail();
   if (page === "write") renderWrite();
   else if (page === "dashboard") renderDashboard();
   else if (page === "calendar") renderCalendarPage();
-  else if (page === "overview") renderOverviewPage();
   else if (page === "published-preview") renderPublishedPreview();
   else if (page === "topics") renderTopics();
   else if (page === "materials") renderMaterials();
@@ -33855,7 +34110,18 @@ function render2() {
       sync();
       persist();
       page = b.dataset.page;
-      if (page === "calendar") resetCalendarView("account");
+      if (page === "calendar") resetCalendarView();
+      render2();
+    }
+  );
+  $$("[data-scope]").forEach(
+    (b) => b.onclick = async () => {
+      if (page === "account" && saveProfileEditor && !await saveProfileEditor())
+        return;
+      sync();
+      persist();
+      accountScope = "all";
+      if (page === "write" || page === "account") page = "dashboard";
       render2();
     }
   );
@@ -33994,6 +34260,7 @@ function bindDraftProjectUi() {
       );
     });
   });
+  if (isAllScope()) return;
   const dropTargets = [
     $(".docs"),
     ...$$(".docs-project[data-drop-project]")
@@ -34869,7 +35136,7 @@ function renderWriteInner() {
   unmountAster = null;
   const previewBtn = isXAccount() ? "" : `<button id="layout">\u9884\u89C8</button>`;
   const titlePlaceholder = isXAccount() ? "\u5E16\u6587\u9996\u53E5\uFF0C\u65B9\u4FBF\u68C0\u7D22" : "\u7ED9\u8FD9\u4E2A\u60F3\u6CD5\u8D77\u4E2A\u540D\u5B57";
-  const bylineMeta = isXAccount() ? `<label class="publish-at-field"><span>\u53D1\u5E03\u65F6\u95F4</span><input type="date" id="publish-at" value="${esc2(current.publishAt || "")}" title="\u8BA1\u5212\u6216\u5B9E\u9645\u53D1\u5E03\u65E5\uFF0C\u5199\u5165 YAML\u300C\u53D1\u5E03\u65F6\u95F4\u300D"></label>` : `${(/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN")}`;
+  const bylineMeta = (/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN");
   $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="\u52A0\u7C97">${I.bold()}</button><button data-fmt="italic" title="\u659C\u4F53">${I.italic()}</button><button data-fmt="heading1" title="\u4E00\u7EA7\u6807\u9898">${I.h1()}</button><button data-fmt="heading" title="\u4E8C\u7EA7\u6807\u9898">${I.h2()}</button><button data-fmt="bulletList" title="\u5217\u8868">${I.list()}</button><button data-fmt="blockquote" title="\u5F15\u7528">${I.quote()}</button><button id="image" title="\u63D2\u5165\u56FE\u7247">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="\u6587\u7AE0\u5206\u7EC4" title="\u5206\u7EC4\u5F71\u54CD\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="\u5BA1\u9605" aria-haspopup="true" aria-expanded="false">${I.eye()} \u5BA1\u9605</button><div class="selection-bar" hidden><span id="selection-label">\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572</span><button id="tag-selection">${I.tags()} \u5F15\u7528\u9009\u6BB5</button></div></div><button id="focus" title="\u4E13\u6CE8">${I.focus()} \u4E13\u6CE8</button><button id="article-materials" title="\u672C\u6587\u7D20\u6750">${I.library()} \u7D20\u6750</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">\u5BA1\u9605\u4E2D</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">\u5168\u90E8\u63A5\u53D7</button><button type="button" data-inline="reject-all">\u5168\u90E8\u62D2\u7EDD</button><button type="button" data-inline="finish" class="primary">\u5B8C\u6210</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc2(titlePlaceholder)}" aria-label="\u6807\u9898" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
   syncAsterFace();
@@ -34989,16 +35256,6 @@ function renderWriteInner() {
     editor.commands.focus("start");
   };
   fitTitle();
-  {
-    const pub = $("#publish-at");
-    if (pub) {
-      pub.onchange = (e) => {
-        const v = String(e.target.value || "").trim();
-        current.publishAt = v || null;
-        changed();
-      };
-    }
-  }
   $("#article-group").onchange = async (e) => {
     const value = e.target.value.trim();
     if (value === "__new__") {
@@ -35946,15 +36203,20 @@ async function pushWechatDraft(doc3) {
   if (btn) btn.disabled = true;
   try {
     toast("\u6B63\u5728\u751F\u6210\u6807\u9898\u56FE\u5E76\u63A8\u9001\u2026");
+    const { htmls, oversize, tooMany } = splitWechatHTML(
+      await publishHTML(doc3.body, {
+        keepImages: true,
+        blockImages: true
+      })
+    );
+    const stop = oversize ? WECHAT_SPLIT_STOP.oversize : tooMany ? WECHAT_SPLIT_STOP.tooMany : "";
+    if (stop) return toast(stop);
     const result = await api("wechat-draft-push", {
       // 已发布预览曾漏传 account，回退当前选中账号
       account: doc3.account || account,
       // 公众号草稿箱里无标题的文章沿用公众号自己的叫法
       title: isPlaceholderTitle(doc3.title) ? "\u672A\u547D\u540D\u6587\u7AE0" : doc3.title,
-      html: await publishHTML(doc3.body, {
-        keepImages: true,
-        blockImages: true
-      })
+      htmls
     });
     toast(pushedDraftMessage(result));
   } catch (e) {
@@ -36036,6 +36298,28 @@ function renderDashboard(...a) {
   return time("renderDashboard", renderDashboardInner, ...a);
 }
 function renderDashboardInner() {
+  if (isAllScope()) {
+    $("#main").innerHTML = overviewHtml(
+      (0, import_calendar5.overviewModel)(state, { today: (0, import_calendar5.localDate)() }),
+      accountList()
+    );
+    bindOverview($("#main"), {
+      // 点账号卡：切到这个账号（switchAccount 会回到账号范围），停在仪表盘
+      account: async (id) => {
+        await switchAccount(id);
+        render2();
+      },
+      board: () => {
+        resetCalendarView();
+        page = "calendar";
+        render2();
+      },
+      openDraft,
+      openPublished: (rel) => openPublishedAnywhere(rel, "dashboard")
+    });
+    $("#refresh-dashboard").onclick = () => refreshDashboardData();
+    return;
+  }
   const xMode = isXAccount();
   const view = dashboardModel(state, {
     account,
@@ -36232,8 +36516,23 @@ async function renderTopics() {
     $("#main").innerHTML = topicsShellHtml(false);
     return;
   }
+  const all = isAllScope();
   $("#main").innerHTML = topicsShellHtml(true);
+  const loadTopics = async () => {
+    const ids = all ? accountList().map((a) => a.id) : [account];
+    const lists = await Promise.all(
+      ids.map((id) => api("topics-list", { account: id }))
+    );
+    const merged = lists.flatMap(
+      (list2, i) => (list2 || []).map((t) => ({ ...t, account: ids[i] }))
+    );
+    return all ? merged.sort(
+      (a, b) => String(b.updated || "").localeCompare(String(a.updated || ""))
+    ) : merged;
+  };
+  const redraw = async (changed2) => draw(all ? await loadTopics() : changed2);
   const writeFromTopic = async (rel) => {
+    await enterTopicAccount(rel);
     const topic = await api("topics-read", { path: rel });
     const max = isXAccount() ? X_TITLE_MAX : 80;
     const label = firstLineTitle(topic.body || "", max) || PLACEHOLDER_TITLE;
@@ -36267,11 +36566,11 @@ async function renderTopics() {
     if (page !== "topics") return;
     const grid = $("#topic-grid");
     if (!grid) return;
-    grid.innerHTML = topicCardsHtml(list2);
+    grid.innerHTML = topicCardsHtml(list2, all ? accountList() : void 0);
     const deleteTopic = async (rel) => {
       if (!await askConfirm("\u5220\u9664\u7075\u611F", "\u786E\u5B9A\u5220\u9664\u8FD9\u6761\u7075\u611F\uFF1F")) return;
       try {
-        draw(await api("topics-delete", { path: rel }));
+        await redraw(await api("topics-delete", { path: rel }));
         $("#topic-drawer")?.remove();
         toast("\u5DF2\u5220\u9664");
       } catch (err) {
@@ -36295,7 +36594,7 @@ async function renderTopics() {
       };
     });
     $$("[data-open-topic]").forEach((el) => {
-      const open = () => openTopicDrawer(el.dataset.openTopic, { onSaved: draw });
+      const open = () => openTopicDrawer(el.dataset.openTopic, { onSaved: redraw });
       el.onclick = (e) => {
         e.stopPropagation();
         open();
@@ -36329,7 +36628,9 @@ async function renderTopics() {
       return;
     }
     try {
-      draw(await api("topics-create", { account, body }));
+      const owner = all ? await askAccount("\u628A\u8FD9\u6761\u7075\u611F\u8BB0\u5230\u54EA\u4E2A\u8D26\u53F7", accountList()) : account;
+      if (!owner) return;
+      await redraw(await api("topics-create", { account: owner, body }));
       if (input) input.value = "";
       toast("\u5DF2\u8BB0\u4E0B");
       input?.focus();
@@ -36346,7 +36647,7 @@ async function renderTopics() {
   });
   requestAnimationFrame(() => $("#topic-input")?.focus());
   try {
-    const list2 = await api("topics-list", { account });
+    const list2 = await loadTopics();
     const hydrated = await Promise.all(
       (list2 || []).map(async (t) => {
         if (typeof t.body === "string") return t;
@@ -36364,6 +36665,11 @@ async function renderTopics() {
     if (grid) grid.innerHTML = '<p class="muted">\u52A0\u8F7D\u5931\u8D25</p>';
     toastError(err, "\u52A0\u8F7D\u5931\u8D25");
   }
+}
+async function enterTopicAccount(rel) {
+  const owner = rel.split("/")[0];
+  if (owner && !sameAccount(owner, account)) await switchAccount(owner);
+  else accountScope = "account";
 }
 async function openTopicDrawer(rel, opts = {}) {
   let topic;
@@ -36430,6 +36736,7 @@ async function openTopicDrawer(rel, opts = {}) {
         topic.body = editor2.value;
       }
       n.remove();
+      await enterTopicAccount(topic.path);
       const firstLine = String(topic.body || "").split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean) || PLACEHOLDER_TITLE;
       const d = {
         id: crypto.randomUUID(),
@@ -37160,10 +37467,10 @@ async function switchAccount(id) {
   sync();
   await persist();
   account = id;
+  accountScope = "account";
   publishedSelection = /* @__PURE__ */ new Set();
   current = state.documents.find((d) => sameAccount(d.account, account));
   pending = null;
-  calScope = "account";
   calSelected = null;
   loadCollapsedProjects();
   await refreshDraftProjects();
@@ -37173,6 +37480,7 @@ async function openDraft(id) {
   const doc3 = state.documents.find((d) => d.id === id);
   if (!doc3) return;
   if (!sameAccount(doc3.account, account)) await switchAccount(doc3.account);
+  else accountScope = "account";
   await persist();
   current = doc3;
   page = "write";
@@ -37181,14 +37489,15 @@ async function openDraft(id) {
 }
 async function openPublishedAnywhere(rel, from2) {
   const owner = (state.archives || []).find((a) => a.path === rel)?.account || rel.split("/")[0];
+  const scope = accountScope;
   if (owner && !sameAccount(owner, account)) await switchAccount(owner);
+  accountScope = scope;
   await openPublishedPreview(rel, from2);
 }
-function resetCalendarView(scope) {
+function resetCalendarView() {
   const now = /* @__PURE__ */ new Date();
   calYear = now.getFullYear();
   calMonth = now.getMonth() + 1;
-  calScope = scope;
   calSelected = null;
 }
 function shiftCalendar(delta) {
@@ -37225,36 +37534,48 @@ function renderCalendarPage() {
   }
   mountCalendar($("#main"), {
     model: (0, import_calendar5.monthEvents)(state, {
-      scope: calScope === "all" ? "all" : account,
+      scope: isAllScope() ? "all" : account,
       year: calYear,
       month: calMonth,
       today: (0, import_calendar5.localDate)()
     }),
     view: {
-      all: calScope === "all",
-      scopeLabel: accountLabelOf(accountList(), account),
+      all: isAllScope(),
       selected: calSelected,
+      collapsed: calCollapsed,
       busy: calBusy,
       accounts: accountList(),
       focus: calFocus
     },
     on: {
-      scope: (scope) => {
-        calScope = scope;
+      shift: shiftCalendar,
+      today: () => {
+        resetCalendarView();
+        render2();
+      },
+      toggle: () => {
+        calCollapsed = !calCollapsed;
+        try {
+          localStorage.setItem(
+            "inkdesk-calendar-collapsed",
+            calCollapsed ? "1" : "0"
+          );
+        } catch {
+        }
         calSelected = null;
         render2();
       },
-      shift: shiftCalendar,
-      today: () => {
-        resetCalendarView(calScope);
-        render2();
-      },
+      // 再点同一天是收起浮层（浮层被点别处关掉后 calSelected 已清空，以它为准）
       select: (date) => {
-        calSelected = date;
+        calSelected = calSelected === date ? null : date;
         render2();
       },
       focus: (selector) => {
         calFocus = selector;
+      },
+      // 浮层关掉（点别处、Esc）：取消选中；格子上的高亮由浮层自己摘掉，不整页重画
+      close: () => {
+        calSelected = null;
       },
       schedule: scheduleDraft,
       publish: (id) => publishDraft(id, () => {
@@ -37264,26 +37585,6 @@ function renderCalendarPage() {
     }
   });
   calFocus = "";
-}
-function renderOverviewPage() {
-  mountOverview($("#main"), {
-    model: (0, import_calendar5.overviewModel)(state, { today: (0, import_calendar5.localDate)() }),
-    accounts: accountList(),
-    on: {
-      account: async (id) => {
-        await switchAccount(id);
-        page = "dashboard";
-        render2();
-      },
-      board: () => {
-        resetCalendarView("all");
-        page = "calendar";
-        render2();
-      },
-      openDraft,
-      openPublished: (rel) => openPublishedAnywhere(rel, "overview")
-    }
-  });
 }
 async function refreshVault() {
   if (busy) return toast("AI \u6B63\u5728\u56DE\u590D\uFF0C\u8BF7\u7ED3\u675F\u540E\u5237\u65B0");
@@ -37487,20 +37788,30 @@ function openPreview({
   }
 }
 async function renderMaterials() {
-  const drafts = state.documents.filter((d) => sameAccount(d.account, account));
+  const all = isAllScope();
+  const drafts = state.documents.filter(
+    (d) => inScope(accountScope, account, d.account)
+  );
   if (materialsFilter !== "all" && !drafts.some((d) => d.id === materialsFilter))
     materialsFilter = "all";
-  const images = galleryImages(state, account);
+  const images = galleryImages(state, all ? "all" : account, accountList());
   if (galleryFilter && !images.some((it) => it.articles.includes(galleryFilter)))
     galleryFilter = "";
-  const uploadTarget = materialsFilter !== "all" ? drafts.find((d) => d.id === materialsFilter) : sameAccount(current?.account, account) ? current : drafts[0];
+  const picked = materialsFilter !== "all" ? drafts.find((d) => d.id === materialsFilter) : null;
+  const uploadTarget = picked || (all ? null : sameAccount(current?.account, account) ? current : drafts[0]);
+  const listMaterials = () => api("materials-list", all ? {} : { account });
   const tab2 = materialsTab;
   const seq = ++materialsSeq;
   const stale = () => seq !== materialsSeq || page !== "materials";
   $("#main").innerHTML = libraryHtml({
     tab: tab2,
     images,
-    drafts,
+    // 全部账号范围：筛选里每篇草稿带账号名
+    drafts: all ? drafts.map((d) => ({
+      id: d.id,
+      title: d.title,
+      accountName: accountOf(accountList(), d.account)?.label || accountLabelOf(accountList(), d.account)
+    })) : drafts,
     imageFilter: galleryFilter,
     fileFilter: materialsFilter,
     fileCount: materialsCount,
@@ -37520,7 +37831,7 @@ async function renderMaterials() {
       if (tab2 === "images") galleryFilter = value;
       else {
         materialsFilter = value;
-        if (materialsFilter !== "all")
+        if (materialsFilter !== "all" && !all)
           current = state.documents.find((d) => d.id === materialsFilter) || current;
       }
       rerender();
@@ -37543,7 +37854,7 @@ async function renderMaterials() {
         if (!await persist()) return;
         const list2 = await uploadProjectFiles(uploadTarget.id);
         if (stale() || !list2) return;
-        const next2 = await api("materials-list", { account });
+        const next2 = await listMaterials();
         if (stale()) return;
         setCount(next2);
         draw(next2);
@@ -37565,7 +37876,8 @@ async function renderMaterials() {
               title: r.name,
               text: r.text || r.error,
               path: r.path,
-              reference: r.status === "ready" ? r : null,
+              // 全部账号且没选草稿时没有明确的目标文章，不提供「引用文件」
+              reference: r.status === "ready" && (uploadTarget || !all) ? r : null,
               material: r,
               doc: uploadTarget || current
             });
@@ -37598,7 +37910,7 @@ async function renderMaterials() {
               link: async (fileId, articleId) => {
                 try {
                   await api("materials-link", { articleId, id: fileId });
-                  const next2 = await api("materials-list", { account });
+                  const next2 = await listMaterials();
                   if (stale()) return;
                   draw(next2);
                 } catch (err) {
@@ -37612,7 +37924,7 @@ async function renderMaterials() {
     });
   };
   try {
-    const list2 = await api("materials-list", { account });
+    const list2 = await listMaterials();
     if (stale()) return;
     setCount(list2);
     if (tab2 === "files") await draw(list2);

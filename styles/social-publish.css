@@ -1513,6 +1513,25 @@ pre {
   display: block;
   margin: 0 0 24px;
 }
+/* 所有预览都适用（含 X 账号的已发布预览，它不带 wechat-preview）：
+   正文里的图、视频最宽到纸边；代码块、表格在纸内滚动；长串字符允许折行 */
+.workspace.preview-mode .paper #article-preview img,
+.workspace.preview-mode .paper #article-preview video {
+  max-width: 100%;
+  height: auto;
+}
+.workspace.preview-mode .paper #article-preview pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.workspace.preview-mode .paper #article-preview table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.workspace.preview-mode .paper #article-preview {
+  overflow-wrap: anywhere;
+}
 /* 仅含配图的段落：下边距交给图片，避免叠加倍增 */
 .wechat-preview #article-preview p:has(> img:only-child) {
   margin-bottom: 0;

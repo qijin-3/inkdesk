@@ -49,7 +49,8 @@ export function dashboardModel(st, { account, sort, selected, xMode }) {
       ];
   const allowedSort = new Set(sortKeys.map(([k]) => k));
   let metricsSort = sort;
-  if (!allowedSort.has(metricsSort)) metricsSort = xMode ? "曝光" : "阅读";
+  // 排序值对当前账号类型无效时（比如从公众号切到 X）回到默认的「日期」
+  if (!allowedSort.has(metricsSort)) metricsSort = "日期";
   /** 按当前排序字段排列已发布文章 */
   const sorted = [...rows].sort((a, b) => {
     if (metricsSort === "日期")

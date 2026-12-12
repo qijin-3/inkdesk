@@ -172,24 +172,18 @@ test("overviewModel 最近发布最多 9 篇且不晚于今天", () => {
   assert.ok(o.recent.every((x) => x.date <= TODAY));
 });
 
-test("publishDefaults 三种默认日期与同步分组", () => {
+test("publishDefaults：默认日期总是今天，计划日期不当默认值；同步分组按配置", () => {
   const groups = { 有目录: { backupPath: "/tmp/sync" }, 无目录: { backupPath: "" } };
   assert.deepEqual(publishDefaults({ publishAt: null, group: null }, groups, TODAY), {
     defaultDate: TODAY,
     syncGroup: null,
   });
-  assert.equal(
-    publishDefaults({ publishAt: "2026-11-01", group: null }, groups, TODAY).defaultDate,
-    "2026-11-01",
-  );
-  assert.equal(
-    publishDefaults({ publishAt: TODAY, group: null }, groups, TODAY).defaultDate,
-    TODAY,
-  );
-  assert.equal(
-    publishDefaults({ publishAt: "2026-12-20", group: null }, groups, TODAY).defaultDate,
-    TODAY,
-  );
+  // 计划日期在过去、今天、将来，默认都填点「发布」的那一天
+  for (const publishAt of ["2026-11-01", TODAY, "2026-12-20"])
+    assert.equal(
+      publishDefaults({ publishAt, group: null }, groups, TODAY).defaultDate,
+      TODAY,
+    );
   assert.equal(
     publishDefaults({ publishAt: null, group: "有目录" }, groups, TODAY).syncGroup,
     "有目录",

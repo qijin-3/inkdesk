@@ -147,3 +147,24 @@ test("galleryGridHTML 空态与卡片转义", () => {
   assert.match(html, /等 2 篇/);
   assert.doesNotMatch(html, /<x>\.png/);
 });
+
+test("galleryImages 全部账号：不按账号过滤，来源文章名前带账号名", () => {
+  const ref = (rel) => `![](inkasset://vault/${rel})`;
+  const st = {
+    documents: [
+      { id: "a", account: "A", title: "同名", body: ref("a/file-20260101120000000.png"), updated: "2026-01-01T00:00:00.000Z" },
+      { id: "b", account: "Demo_Dev", title: "同名", body: ref("b/file-20260102120000000.png"), updated: "2026-01-02T00:00:00.000Z" },
+    ],
+    archives: [],
+  };
+  const accounts = [{ id: "A", label: "甲" }, { id: "Dev", label: "乙" }];
+  const all = mod.galleryImages(st, "all", accounts);
+  assert.equal(all.length, 2, "两个账号的图都在");
+  assert.deepEqual(
+    all.map((it) => it.articles),
+    [["乙 · 同名"], ["甲 · 同名"]],
+    "按图片时间从新到旧；Demo_Dev 对上账号 Dev",
+  );
+  // 账号范围照旧：不带账号名
+  assert.deepEqual(mod.galleryImages(st, "A", accounts).map((it) => it.articles), [["同名"]]);
+});

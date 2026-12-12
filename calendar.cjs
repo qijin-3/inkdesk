@@ -278,17 +278,16 @@ function overviewModel(st, { today }) {
 }
 
 /**
- * 发布对话框的默认值：日期沿用草稿里不晚于今天的计划日期，否则今天；
+ * 发布对话框的默认值：日期总是今天（点「发布」的那一刻），确认框里可以改；
  * 文章分组配置了同步文件夹时返回分组名，否则 null。
  * @param {{ publishAt?: string|null, group?: string|null }} doc
  * @param {Record<string, { backupPath?: string }>} groups
  * @param {string} today
  */
 function publishDefaults(doc, groups, today) {
-  const planned = doc?.publishAt ? exactDate(doc.publishAt) : null;
   const group = typeof doc?.group === "string" ? doc.group.trim() : "";
   return {
-    defaultDate: planned && planned <= today ? planned : today,
+    defaultDate: today,
     syncGroup: group && groups?.[group]?.backupPath ? group : null,
   };
 }

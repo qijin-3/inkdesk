@@ -37,13 +37,17 @@ import { openBackupSync } from "./ui/backup-sync.js";
 import { calendarEmptyHtml } from "./ui/calendar-view.js";
 import { settingsHtml } from "./ui/settings-view.js";
 import { mountCalendar } from "./ui/calendar.js";
-import { mountOverview } from "./ui/overview.js";
+import { bindOverview, overviewHtml } from "./ui/overview.js";
+import { sidebarHtml } from "./ui/sidebar-view.js";
+import { inScope, sidebarDrafts } from "./ui/scope.js";
+import { accountOf, accountLabelOf } from "./ui/accounts.js";
 import {
   promptText,
   askText,
   askConfirm,
   askCreateAccount,
   askAccountMode,
+  askAccount,
   askPublish,
 } from "./ui/dialog.js";
 import { showContextMenu } from "./ui/popover.js";
@@ -57,7 +61,6 @@ import {
   groupOptionsHtml,
 } from "./ui/groups.js";
 import {
-  draftsSidebarHtml,
   draftProjectOf,
   draftDisplayTitle,
   firstLineTitle,
@@ -71,8 +74,6 @@ import { time } from "./ui/perf.js";
 import {
   sameAccount,
   accountInitial,
-  accountLabelOf,
-  accountAvatarHtml,
   accountModeOf,
   normalizeAccountMode,
 } from "./ui/accounts.js";
@@ -86,6 +87,7 @@ import {
   sanitizeHtmlPreview,
 } from "./ui/html.js";
 import { publishHTMLInner, pushedDraftMessage } from "./ui/publish.js";
+import { splitWechatHTML, WECHAT_SPLIT_STOP } from "./ui/wechat-split.js";
 import { showUnmatchedMatcher } from "./ui/import-match.js";
 import {
   materialPreviewCardHTML,
@@ -156,7 +158,8 @@ let composer = null,
   /** 账号详情子页：详情(人设) | 设定 | 技能 */
   accountDetailTab = "detail";
 let heatmapYear = new Date().getFullYear();
-let metricsSort = "阅读";
+/** 已发布表格的排序；默认按日期从新到旧 */
+let metricsSort = "日期";
 /** 仪表盘已发布文章多选路径 */
 let publishedSelection = new Set();
 let materialsFilter = "all";
@@ -261,12 +264,26 @@ let state,
 let draftProjects = [];
 /** 日历页进行中的排期 / 发布 */
 let calBusy = null;
-/** 日历视图状态：看的年月、范围（当前账号 / 全部账号）、选中的日期、键盘焦点恢复 */
+/** 日历视图状态：看的年月、选中的日期、键盘焦点恢复（范围看 accountScope） */
 let calYear = 0,
   calMonth = 0,
-  calScope = "account",
   calSelected = null,
   calFocus = "";
+/** 日历是否收起：记在本机，下次打开保持 */
+let calCollapsed = loadCalCollapsed();
+
+/** 侧栏范围：当前账号，还是「总览」的全部账号。只记在内存里，重启后回到当前账号 */
+let accountScope = "account";
+/** 当前账号的模式等读取都针对 account；范围只在取数时起作用 */
+const isAllScope = () => accountScope === "all";
+
+function loadCalCollapsed() {
+  try {
+    return localStorage.getItem("inkdesk-calendar-collapsed") === "1";
+  } catch {
+    return false;
+  }
+}
 /** 已发布预览从哪一页打开，返回时回到那一页 */
 let publishedBack = "dashboard";
 /** 侧栏已收起的项目名 */
@@ -333,6 +350,8 @@ async function openAccountDetail(accountId, tab = "detail") {
   if (page === "account" && saveProfileEditor && !(await saveProfileEditor()))
     return;
   account = accountId;
+  // 详情页只属于这一个账号：侧栏高亮它的头像
+  accountScope = "account";
   accountDetailTab = tab;
   page = "account";
   render();
@@ -524,7 +543,13 @@ function changed() {
   ensureXDocTitle();
   docStore.markChanged();
 }
-function newDoc() {
+async function newDoc() {
+  // 全部账号范围下没有「当前账号」：先选一个，切过去再新建
+  if (isAllScope()) {
+    const picked = await askAccount("新建文章到哪个账号", accountList());
+    if (!picked) return;
+    await switchAccount(picked);
+  }
   if (!account) return toast("请先在设置中添加账号");
   const d = {
     id: crypto.randomUUID(),
@@ -584,22 +609,18 @@ function render() {
   }
   if (page !== "published-preview") publishedPreview = null;
   $("#app").innerHTML =
-    `<aside class="sidebar"><div class="account">${
-      accountList()
-        .map(
-          (a) =>
-            `<button type="button" class="account-avatar-btn ${sameAccount(account, a.id) ? "active" : ""}" data-account="${esc(a.id)}" title="${esc(a.label)}" aria-label="${esc(a.label)}">${accountAvatarHtml(a)}</button>`,
-        )
-        .join("") || `<p class="account-empty">请在设置中添加账号</p>`
-    }</div><nav><button data-page="overview" class="${page === "overview" || (page === "published-preview" && publishedBack === "overview") ? "chosen" : ""}">${I.overview()} <span>总览</span></button><button data-page="dashboard" class="${page === "dashboard" || (page === "published-preview" && publishedBack === "dashboard") ? "chosen" : ""}">${I.dashboard()} <span>仪表盘</span></button><button data-page="calendar" class="${page === "calendar" || (page === "published-preview" && publishedBack === "calendar") ? "chosen" : ""}">${I.calendar()} <span>日历</span></button><button data-page="topics" class="${page === "topics" ? "chosen" : ""}">${I.lightbulb()} <span>灵感库</span></button><button data-page="materials" class="${page === "materials" ? "chosen" : ""}">${I.library()} <span>素材库</span></button><button data-page="settings" class="${page === "settings" || page === "account" ? "chosen" : ""}">${I.settings()} <span>设置</span></button></nav><div class="list-head">我的草稿 <span class="list-head-actions"><button type="button" id="new-folder" title="新建文件夹" aria-label="新建文件夹">${I.folderClosed({ size: 16 })}</button><button type="button" id="new" title="新建文章" aria-label="新建文章">${I.plus()}</button></span></div><div class="docs" data-drop-project="">${draftsSidebarHtml(
-      state.documents.filter(
-        (d) =>
-          sameAccount(d.account, account) &&
-          d.status !== "final" &&
-          d.status !== "archive",
-      ),
-      current?.id,
-      {
+    sidebarHtml({
+      scope: accountScope,
+      account,
+      accounts: accountList(),
+      page,
+      publishedBack,
+      docs: sidebarDrafts(state.documents, {
+        scope: accountScope,
+        account,
+      }),
+      selectedId: current?.id,
+      folderIcons: {
         closed: I.folderClosed({
           size: 14,
           stroke: 1.75,
@@ -611,15 +632,17 @@ function render() {
           className: "docs-project-icon",
         }),
       },
-      { collapsed: collapsedProjects, projects: draftProjects },
-    )}</div></aside><main id="main"></main><div class="workspace-resizer hidden" id="workspace-resizer" title="拖动调整宽度"></div><aside class="assistant hidden" id="rail"></aside>`;
+      draftOpts: isAllScope()
+        ? { flat: true, accounts: accountList() }
+        : { collapsed: collapsedProjects, projects: draftProjects },
+    }) +
+    `<main id="main"></main><div class="workspace-resizer hidden" id="workspace-resizer" title="拖动调整宽度"></div><aside class="assistant hidden" id="rail"></aside>`;
   unmountAster?.();
   unmountAster = null;
   clearAsterRail();
   if (page === "write") renderWrite();
   else if (page === "dashboard") renderDashboard();
   else if (page === "calendar") renderCalendarPage();
-  else if (page === "overview") renderOverviewPage();
   else if (page === "published-preview") renderPublishedPreview();
   else if (page === "topics") renderTopics();
   else if (page === "materials") renderMaterials();
@@ -641,7 +664,25 @@ function render() {
         sync();
         persist();
         page = b.dataset.page;
-        if (page === "calendar") resetCalendarView("account");
+        if (page === "calendar") resetCalendarView();
+        render();
+      }),
+  );
+  // 「总览」= 全部账号范围：各页显示所有账号的内容，所在页不变
+  $$("[data-scope]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        if (
+          page === "account" &&
+          saveProfileEditor &&
+          !(await saveProfileEditor())
+        )
+          return;
+        sync();
+        persist();
+        accountScope = "all";
+        // 写作页和账号详情页只属于某个账号，跳到仪表盘
+        if (page === "write" || page === "account") page = "dashboard";
         render();
       }),
   );
@@ -810,6 +851,8 @@ function bindDraftProjectUi() {
     });
   });
 
+  // 文件夹属于某个账号：全部账号范围下侧栏不能当投放目标（草稿仍可拖到日历）
+  if (isAllScope()) return;
   const dropTargets = [
     $(".docs"),
     ...$$(".docs-project[data-drop-project]"),
@@ -1894,9 +1937,8 @@ function renderWriteInner() {
   const titlePlaceholder = isXAccount()
     ? "帖文首句，方便检索"
     : "给这个想法起个名字";
-  const bylineMeta = isXAccount()
-    ? `<label class="publish-at-field"><span>发布时间</span><input type="date" id="publish-at" value="${esc(current.publishAt || "")}" title="计划或实际发布日，写入 YAML「发布时间」"></label>`
-    : `${new Date().toLocaleDateString("zh-CN")}`;
+  // 发布日期在发布的确认框里填（默认点「发布」的那一天），页眉只放日期
+  const bylineMeta = new Date().toLocaleDateString("zh-CN");
   $("#main").innerHTML =
     `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">发布</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="加粗">${I.bold()}</button><button data-fmt="italic" title="斜体">${I.italic()}</button><button data-fmt="heading1" title="一级标题">${I.h1()}</button><button data-fmt="heading" title="二级标题">${I.h2()}</button><button data-fmt="bulletList" title="列表">${I.list()}</button><button data-fmt="blockquote" title="引用">${I.quote()}</button><button id="image" title="插入图片">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="文章分组" title="分组影响本地同步默认路径">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="审阅" aria-haspopup="true" aria-expanded="false">${I.eye()} 审阅</button><div class="selection-bar" hidden><span id="selection-label">选中正文，让 AI 帮你推敲</span><button id="tag-selection">${I.tags()} 引用选段</button></div></div><button id="focus" title="专注">${I.focus()} 专注</button><button id="article-materials" title="本文素材">${I.library()} 素材</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">审阅中</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">全部接受</button><button type="button" data-inline="reject-all">全部拒绝</button><button type="button" data-inline="finish" class="primary">完成</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc(titlePlaceholder)}" aria-label="标题" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>添加到 AI 对话</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
@@ -2023,16 +2065,6 @@ function renderWriteInner() {
     editor.commands.focus("start");
   };
   fitTitle();
-  {
-    const pub = $("#publish-at");
-    if (pub) {
-      pub.onchange = (e) => {
-        const v = String(e.target.value || "").trim();
-        current.publishAt = v || null;
-        changed();
-      };
-    }
-  }
   $("#article-group").onchange = async (e) => {
     const value = e.target.value.trim();
     if (value === "__new__") {
@@ -3108,6 +3140,7 @@ async function copyPublish(doc) {
 /**
  * 推送当前文章到微信公众号草稿箱（上传正文图与封面后 draft/add）。
  * H1/H2/引用会先画成图片再上传，保证公众号样式一致。
+ * 长文自动分篇，每篇各成一条独立草稿（见 ui/wechat-split.js）。
  * @param {object} [doc]
  */
 async function pushWechatDraft(doc) {
@@ -3119,15 +3152,25 @@ async function pushWechatDraft(doc) {
   if (btn) btn.disabled = true;
   try {
     toast("正在生成标题图并推送…");
+    const { htmls, oversize, tooMany } = splitWechatHTML(
+      await publishHTML(doc.body, {
+        keepImages: true,
+        blockImages: true,
+      }),
+    );
+    // 长文推不了的情况在这里就停下，不让主进程白传一遍图片
+    const stop = oversize
+      ? WECHAT_SPLIT_STOP.oversize
+      : tooMany
+        ? WECHAT_SPLIT_STOP.tooMany
+        : "";
+    if (stop) return toast(stop);
     const result = await api("wechat-draft-push", {
       // 已发布预览曾漏传 account，回退当前选中账号
       account: doc.account || account,
       // 公众号草稿箱里无标题的文章沿用公众号自己的叫法
       title: isPlaceholderTitle(doc.title) ? "未命名文章" : doc.title,
-      html: await publishHTML(doc.body, {
-        keepImages: true,
-        blockImages: true,
-      }),
+      htmls,
     });
     toast(pushedDraftMessage(result));
   } catch (e) {
@@ -3218,6 +3261,29 @@ async function runNoteImport() {
 
 function renderDashboard(...a) { return time("renderDashboard", renderDashboardInner, ...a); }
 function renderDashboardInner() {
+  // 全部账号（侧栏选的是「总览」）：原总览页的内容，页眉和单个账号的仪表盘一致
+  if (isAllScope()) {
+    $("#main").innerHTML = overviewHtml(
+      overviewModel(state, { today: localDate() }),
+      accountList(),
+    );
+    bindOverview($("#main"), {
+      // 点账号卡：切到这个账号（switchAccount 会回到账号范围），停在仪表盘
+      account: async (id) => {
+        await switchAccount(id);
+        render();
+      },
+      board: () => {
+        resetCalendarView();
+        page = "calendar";
+        render();
+      },
+      openDraft,
+      openPublished: (rel) => openPublishedAnywhere(rel, "dashboard"),
+    });
+    $("#refresh-dashboard").onclick = () => refreshDashboardData();
+    return;
+  }
   const xMode = isXAccount();
   const view = dashboardModel(state, {
     account,
@@ -3451,10 +3517,31 @@ async function renderTopics() {
     $("#main").innerHTML = topicsShellHtml(false);
     return;
   }
+  const all = isAllScope();
   $("#main").innerHTML = topicsShellHtml(true);
+
+  /** 当前范围的灵感。接口按账号取：全部账号时逐个账号取，标上账号，再按更新时间从新到旧合并。 */
+  const loadTopics = async () => {
+    const ids = all ? accountList().map((a) => a.id) : [account];
+    const lists = await Promise.all(
+      ids.map((id) => api("topics-list", { account: id })),
+    );
+    const merged = lists.flatMap((list, i) =>
+      (list || []).map((t) => ({ ...t, account: ids[i] })),
+    );
+    return all
+      ? merged.sort((a, b) =>
+          String(b.updated || "").localeCompare(String(a.updated || "")),
+        )
+      : merged;
+  };
+  /** 改动后重画。增删改的接口只返回所属账号的列表，全部账号范围要把所有账号重新合起来 */
+  const redraw = async (changed) =>
+    draw(all ? await loadTopics() : changed);
 
   /** 从灵感写成草稿并进入写作页 */
   const writeFromTopic = async (rel) => {
+    await enterTopicAccount(rel);
     const topic = await api("topics-read", { path: rel });
     const max = isXAccount() ? X_TITLE_MAX : 80;
     const label =
@@ -3491,12 +3578,12 @@ async function renderTopics() {
     if (page !== "topics") return;
     const grid = $("#topic-grid");
     if (!grid) return;
-    grid.innerHTML = topicCardsHtml(list);
+    grid.innerHTML = topicCardsHtml(list, all ? accountList() : undefined);
 
     const deleteTopic = async (rel) => {
       if (!(await askConfirm("删除灵感", "确定删除这条灵感？"))) return;
       try {
-        draw(await api("topics-delete", { path: rel }));
+        await redraw(await api("topics-delete", { path: rel }));
         $("#topic-drawer")?.remove();
         toast("已删除");
       } catch (err) {
@@ -3523,7 +3610,7 @@ async function renderTopics() {
     });
 
     $$("[data-open-topic]").forEach((el) => {
-      const open = () => openTopicDrawer(el.dataset.openTopic, { onSaved: draw });
+      const open = () => openTopicDrawer(el.dataset.openTopic, { onSaved: redraw });
       el.onclick = (e) => {
         e.stopPropagation();
         open();
@@ -3559,7 +3646,12 @@ async function renderTopics() {
       return;
     }
     try {
-      draw(await api("topics-create", { account, body }));
+      // 灵感必须属于一个账号：全部账号范围下先问记到哪个账号（取消时输入的内容留着）
+      const owner = all
+        ? await askAccount("把这条灵感记到哪个账号", accountList())
+        : account;
+      if (!owner) return;
+      await redraw(await api("topics-create", { account: owner, body }));
       if (input) input.value = "";
       toast("已记下");
       input?.focus();
@@ -3578,7 +3670,7 @@ async function renderTopics() {
   requestAnimationFrame(() => $("#topic-input")?.focus());
 
   try {
-    const list = await api("topics-list", { account });
+    const list = await loadTopics();
     const hydrated = await Promise.all(
       (list || []).map(async (t) => {
         if (typeof t.body === "string") return t;
@@ -3596,6 +3688,13 @@ async function renderTopics() {
     if (grid) grid.innerHTML = '<p class="muted">加载失败</p>';
     toastError(err, "加载失败");
   }
+}
+
+/** 把一条灵感写成草稿前，先切到它所在的账号：全部账号范围下灵感可能属于别的账号（切过去即回到账号范围）。 */
+async function enterTopicAccount(rel) {
+  const owner = rel.split("/")[0];
+  if (owner && !sameAccount(owner, account)) await switchAccount(owner);
+  else accountScope = "account";
 }
 
 /**
@@ -3675,6 +3774,7 @@ async function openTopicDrawer(rel, opts = {}) {
         topic.body = editor.value;
       }
       n.remove();
+      await enterTopicAccount(topic.path);
       const firstLine =
         String(topic.body || "")
           .split(/\r?\n/)
@@ -4525,15 +4625,15 @@ async function applyAccountState(result) {
   await refreshDraftProjects();
   render();
 }
-/** 切换当前账号，不改变所在页面；日历范围回到当前账号。 */
+/** 切换当前账号，不改变所在页面，并回到账号范围（从总览里点开别的账号的内容时用）。 */
 async function switchAccount(id) {
   sync();
   await persist();
   account = id;
+  accountScope = "account";
   publishedSelection = new Set();
   current = state.documents.find((d) => sameAccount(d.account, account));
   pending = null;
-  calScope = "account";
   calSelected = null;
   loadCollapsedProjects();
   await refreshDraftProjects();
@@ -4545,6 +4645,7 @@ async function openDraft(id) {
   const doc = state.documents.find((d) => d.id === id);
   if (!doc) return;
   if (!sameAccount(doc.account, account)) await switchAccount(doc.account);
+  else accountScope = "account";
   await persist();
   current = doc;
   page = "write";
@@ -4553,7 +4654,8 @@ async function openDraft(id) {
 }
 
 /**
- * 从日历、总览打开已发布预览：先切到文章所在账号（推送草稿按账号取配置），返回时回到来源页。
+ * 从日历、全部账号的仪表盘打开已发布预览：先切到文章所在账号（推送草稿按账号取配置），返回时回到来源页。
+ * 预览不改变范围：全部账号下看完返回，还在全部账号的那一页。
  * @param {string} rel
  * @param {string} from
  */
@@ -4561,16 +4663,17 @@ async function openPublishedAnywhere(rel, from) {
   const owner =
     (state.archives || []).find((a) => a.path === rel)?.account ||
     rel.split("/")[0];
+  const scope = accountScope;
   if (owner && !sameAccount(owner, account)) await switchAccount(owner);
+  accountScope = scope;
   await openPublishedPreview(rel, from);
 }
 
-/** 进入日历页时回到当月、清除选中；范围由入口决定（侧栏 = 当前账号，总览 = 全部账号）。 */
-function resetCalendarView(scope) {
+/** 进入日历页时回到当月、清除选中；范围跟着侧栏，不在这里改。 */
+function resetCalendarView() {
   const now = new Date();
   calYear = now.getFullYear();
   calMonth = now.getMonth() + 1;
-  calScope = scope;
   calSelected = null;
 }
 
@@ -4619,36 +4722,49 @@ function renderCalendarPage() {
   }
   mountCalendar($("#main"), {
     model: monthEvents(state, {
-      scope: calScope === "all" ? "all" : account,
+      scope: isAllScope() ? "all" : account,
       year: calYear,
       month: calMonth,
       today: localDate(),
     }),
     view: {
-      all: calScope === "all",
-      scopeLabel: accountLabelOf(accountList(), account),
+      all: isAllScope(),
       selected: calSelected,
+      collapsed: calCollapsed,
       busy: calBusy,
       accounts: accountList(),
       focus: calFocus,
     },
     on: {
-      scope: (scope) => {
-        calScope = scope;
+      shift: shiftCalendar,
+      today: () => {
+        resetCalendarView();
+        render();
+      },
+      toggle: () => {
+        calCollapsed = !calCollapsed;
+        try {
+          localStorage.setItem(
+            "inkdesk-calendar-collapsed",
+            calCollapsed ? "1" : "0",
+          );
+        } catch {
+          /* 记不住也不影响这次使用 */
+        }
         calSelected = null;
         render();
       },
-      shift: shiftCalendar,
-      today: () => {
-        resetCalendarView(calScope);
-        render();
-      },
+      // 再点同一天是收起浮层（浮层被点别处关掉后 calSelected 已清空，以它为准）
       select: (date) => {
-        calSelected = date;
+        calSelected = calSelected === date ? null : date;
         render();
       },
       focus: (selector) => {
         calFocus = selector;
+      },
+      // 浮层关掉（点别处、Esc）：取消选中；格子上的高亮由浮层自己摘掉，不整页重画
+      close: () => {
+        calSelected = null;
       },
       schedule: scheduleDraft,
       publish: (id) => publishDraft(id, () => {}),
@@ -4657,27 +4773,6 @@ function renderCalendarPage() {
     },
   });
   calFocus = "";
-}
-
-function renderOverviewPage() {
-  mountOverview($("#main"), {
-    model: overviewModel(state, { today: localDate() }),
-    accounts: accountList(),
-    on: {
-      account: async (id) => {
-        await switchAccount(id);
-        page = "dashboard";
-        render();
-      },
-      board: () => {
-        resetCalendarView("all");
-        page = "calendar";
-        render();
-      },
-      openDraft,
-      openPublished: (rel) => openPublishedAnywhere(rel, "overview"),
-    },
-  });
 }
 
 async function refreshVault() {
@@ -4904,24 +4999,36 @@ function openPreview({
  * 两栏各记各的筛选；进页面就读一次文件列表，让文件数直接出现。
  */
 async function renderMaterials() {
-  const drafts = state.documents.filter((d) => sameAccount(d.account, account));
+  const all = isAllScope();
+  const drafts = state.documents.filter((d) =>
+    inScope(accountScope, account, d.account),
+  );
   if (
     materialsFilter !== "all" &&
     !drafts.some((d) => d.id === materialsFilter)
   )
     materialsFilter = "all";
-  const images = galleryImages(state, account);
+  const images = galleryImages(state, all ? "all" : account, accountList());
   if (
     galleryFilter &&
     !images.some((it) => it.articles.includes(galleryFilter))
   )
     galleryFilter = "";
-  const uploadTarget =
+  // 素材要挂在一篇草稿上。全部账号范围没有「当前账号的草稿」可用：
+  // 筛选里选了哪篇就是哪篇，选着「全部素材」时不能上传、不能引用
+  const picked =
     materialsFilter !== "all"
       ? drafts.find((d) => d.id === materialsFilter)
+      : null;
+  const uploadTarget =
+    picked ||
+    (all
+      ? null
       : sameAccount(current?.account, account)
         ? current
-        : drafts[0];
+        : drafts[0]);
+  /** 素材清单是整个仓库共用的一份；account 只决定「被哪些草稿引用」按不按账号算 */
+  const listMaterials = () => api("materials-list", all ? {} : { account });
   const tab = materialsTab;
   // 每次渲染一个序号：读取结果回来时如果已经过期（又渲染过、或离开本页）就丢弃
   const seq = ++materialsSeq;
@@ -4929,7 +5036,16 @@ async function renderMaterials() {
   $("#main").innerHTML = libraryHtml({
     tab,
     images,
-    drafts,
+    // 全部账号范围：筛选里每篇草稿带账号名
+    drafts: all
+      ? drafts.map((d) => ({
+          id: d.id,
+          title: d.title,
+          accountName:
+            accountOf(accountList(), d.account)?.label ||
+            accountLabelOf(accountList(), d.account),
+        }))
+      : drafts,
     imageFilter: galleryFilter,
     fileFilter: materialsFilter,
     fileCount: materialsCount,
@@ -4950,7 +5066,9 @@ async function renderMaterials() {
       if (tab === "images") galleryFilter = value;
       else {
         materialsFilter = value;
-        if (materialsFilter !== "all")
+        // 账号范围：记住这篇草稿，「引用文件」落到它上面。
+        // 全部账号时不动 current：选中的草稿可能属于别的账号
+        if (materialsFilter !== "all" && !all)
           current =
             state.documents.find((d) => d.id === materialsFilter) || current;
       }
@@ -4978,7 +5096,7 @@ async function renderMaterials() {
         if (!(await persist())) return;
         const list = await uploadProjectFiles(uploadTarget.id);
         if (stale() || !list) return;
-        const next = await api("materials-list", { account });
+        const next = await listMaterials();
         if (stale()) return;
         setCount(next);
         draw(next);
@@ -5002,7 +5120,9 @@ async function renderMaterials() {
               title: r.name,
               text: r.text || r.error,
               path: r.path,
-              reference: r.status === "ready" ? r : null,
+              // 全部账号且没选草稿时没有明确的目标文章，不提供「引用文件」
+              reference:
+                r.status === "ready" && (uploadTarget || !all) ? r : null,
               material: r,
               doc: uploadTarget || current,
             });
@@ -5039,7 +5159,7 @@ async function renderMaterials() {
                 link: async (fileId, articleId) => {
                   try {
                     await api("materials-link", { articleId, id: fileId });
-                    const next = await api("materials-list", { account });
+                    const next = await listMaterials();
                     if (stale()) return;
                     draw(next);
                   } catch (err) {
@@ -5054,7 +5174,7 @@ async function renderMaterials() {
   };
 
   try {
-    const list = await api("materials-list", { account });
+    const list = await listMaterials();
     if (stale()) return;
     setCount(list);
     if (tab === "files") await draw(list);

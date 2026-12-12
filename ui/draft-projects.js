@@ -1,4 +1,11 @@
 import { esc, fmtCount } from "./dom.js";
+import { accountAvatarHtml, accountOf } from "./accounts.js";
+
+/** 草稿前的账号头像（全部账号范围）；找不到对应账号就不显示 */
+function accountBadgeHtml(owner, accounts = []) {
+  const a = accountOf(accounts, owner);
+  return a ? `<span class="doc-account">${accountAvatarHtml(a)}</span>` : "";
+}
 
 /** 占位标题：空、当前占位名或旧文档里的「未命名文章」都算未命名，可被正文首句覆盖 */
 export const PLACEHOLDER_TITLE = "未命名草稿";
@@ -111,14 +118,18 @@ export function groupDraftsByProject(docs, emptyProjects = []) {
  * 单篇草稿侧栏按钮。
  * @param {{ id: string, title?: string, updated?: string, body?: string }} d
  * @param {string|null|undefined} selectedId
+ * @param {string} [lead] 标题前的小块（全部账号范围下是账号头像）
  */
-export function draftDocButtonHtml(d, selectedId) {
+export function draftDocButtonHtml(d, selectedId, lead = "") {
   const updated = d.updated
     ? new Date(d.updated).toLocaleDateString("zh-CN")
     : "";
   const words = (d.body || "").length;
   const meta = updated ? `${updated} · ${fmtCount(words)} 字` : `${fmtCount(words)} 字`;
-  return `<button type="button" class="doc ${selectedId === d.id ? "selected" : ""}" draggable="true" data-id="${esc(d.id)}"><span>${esc(draftDisplayTitle(d.title))}</span><small>${esc(meta)}</small></button>`;
+  const cls = ["doc", lead && "has-account", selectedId === d.id && "selected"]
+    .filter(Boolean)
+    .join(" ");
+  return `<button type="button" class="${cls}" draggable="true" data-id="${esc(d.id)}">${lead}<span>${esc(draftDisplayTitle(d.title))}</span><small>${esc(meta)}</small></button>`;
 }
 
 /**
@@ -126,9 +137,16 @@ export function draftDocButtonHtml(d, selectedId) {
  * @param {Array<{ id: string, path?: string, title?: string, updated?: string, body?: string }>} docs
  * @param {string|null|undefined} selectedId
  * @param {{ closed: string, open: string }} folderIcons
- * @param {{ collapsed?: Iterable<string>, projects?: string[] }} [opts]
+ * @param {{ collapsed?: Iterable<string>, projects?: string[], flat?: boolean, accounts?: Array<object> }} [opts]
+ *   flat：全部账号范围，不按文件夹分组、每条带账号头像（顺序由调用方排好）
  */
 export function draftsSidebarHtml(docs, selectedId, folderIcons, opts = {}) {
+  if (opts.flat) {
+    if (!docs.length) return '<p class="muted">从一个想法开始。</p>';
+    return docs
+      .map((d) => draftDocButtonHtml(d, selectedId, accountBadgeHtml(d.account, opts.accounts)))
+      .join("");
+  }
   const collapsed = new Set(opts.collapsed || []);
   const { ungrouped, projects } = groupDraftsByProject(
     docs,

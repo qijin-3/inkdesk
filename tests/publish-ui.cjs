@@ -21,6 +21,11 @@ const ymd = (d) =>
   const draft = (n) => path.join(vaultRoot, "Demo_AI/02_Drafts", n + ".md");
   const archive = (n) => path.join(vaultRoot, "Demo_AI/03_Archive", n + ".md");
   const today = ymd(new Date());
+  // 计划日期早就过去的草稿：发布时默认日期不该再填这个计划日期
+  fs.writeFileSync(
+    draft("计划过期"),
+    "---\n发布时间: 2000-01-01\n---\n正文",
+  );
   let app;
   try {
     app = await electron.launch({
@@ -50,6 +55,12 @@ const ymd = (d) =>
     assert.equal(await w.locator("#publish-modal").count(), 0);
     assert.equal(fs.existsSync(draft("发布取消")), true);
     assert.equal(fs.existsSync(archive("发布取消")), false);
+    // 1b. 计划日期已经过去的草稿：默认填今天（点「发布」的那一天），不是计划日期
+    await w.locator(".doc", { hasText: "计划过期" }).click();
+    await w.locator("#finalize").click();
+    await w.locator("#publish-modal").waitFor();
+    assert.equal(await w.locator("#publish-date").inputValue(), today);
+    await w.locator("#publish-cancel").click();
     // 2. 分组配了文件夹：对话框说明会同步，确认后文件出现在文件夹里
     fs.mkdirSync(syncDir);
     await w.evaluate(
@@ -73,6 +84,11 @@ const ymd = (d) =>
     assert.equal(fs.existsSync(path.join(syncDir, "发布取消.md")), true);
     assert.equal(await w.locator("#toast").textContent(), "已发布，并已同步到「同步组」");
     assert.equal(await w.locator("#toast button").count(), 0);
+    assert.equal(
+      await w.locator("#metrics-sort").inputValue(),
+      "日期",
+      "已发布表格默认按日期排序",
+    );
     // 3. 同步失败：归档照常，提示带「重试」；重试成功后文件补上
     fs.rmSync(syncDir, { recursive: true, force: true });
     await write("同步失败", "同步组");

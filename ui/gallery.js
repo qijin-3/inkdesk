@@ -1,5 +1,5 @@
 import { esc, assetUrl, fmtCount, toastError } from "./dom.js";
-import { sameAccount } from "./accounts.js";
+import { accountLabelOf, accountOf, sameAccount } from "./accounts.js";
 import { I } from "../icons.js";
 
 /**
@@ -49,13 +49,21 @@ function articleTime(a) {
 
 /**
  * 汇总草稿与已归档文章中嵌入的图片（按账号过滤，路径去重，附来源标题），按图片时间新→旧排序。
+ * account 传 "all" 是全部账号范围：不按账号过滤，来源标题前带账号名（不同账号可能有同名文章）。
  * @param {{ documents?: Array<{ account?: string, body?: string, title?: string, updated?: string }>, archives?: Array<{ account?: string, body?: string, title?: string, fields?: Record<string, unknown> }> }} st
  * @param {string} account
+ * @param {Array<{ id: string, label: string }>} [accounts] 全部账号范围下用来取账号名
  * @returns {Array<{ path: string, ref: string, src: string, name: string, time: number, articles: string[] }>}
  */
-export function galleryImages(st, account) {
+export function galleryImages(st, account, accounts = []) {
+  const all = account === "all";
+  const labelOf = (id) =>
+    accountOf(accounts, id)?.label || accountLabelOf(accounts, id);
+  const inScope = (id) => all || sameAccount(id, account);
   const map = new Map();
-  const collect = (body, title, at) => {
+  const collect = (body, title, at, owner) => {
+    // 全部账号时来源文章带账号名
+    const name = all && title ? `${labelOf(owner)} · ${title}` : title;
     for (const enc of bodyImageRefs(body)) {
       const rel = decodeURIComponent(enc);
       let item = map.get(rel);
@@ -71,15 +79,15 @@ export function galleryImages(st, account) {
         map.set(rel, item);
       }
       if (!item.time && at) item.time = at;
-      if (title && !item.articles.includes(title)) item.articles.push(title);
+      if (name && !item.articles.includes(name)) item.articles.push(name);
     }
   };
   for (const d of st.documents || [])
-    if (sameAccount(d.account, account))
-      collect(d.body, d.title, articleTime(d));
+    if (inScope(d.account))
+      collect(d.body, d.title, articleTime(d), d.account);
   for (const a of st.archives || [])
-    if (sameAccount(a.account, account))
-      collect(a.body, a.title, articleTime(a));
+    if (inScope(a.account))
+      collect(a.body, a.title, articleTime(a), a.account);
   return [...map.values()].sort(
     (a, b) => b.time - a.time || a.path.localeCompare(b.path),
   );

@@ -46,6 +46,15 @@ export function sameAccount(a, b) {
 }
 
 /**
+ * 按兼容写法（AI / Dev）找出账号对象；找不到返回 undefined。
+ * @param {Array<{ id: string }>} list
+ * @param {string} id
+ */
+export function accountOf(list, id) {
+  return (list || []).find((a) => sameAccount(a.id, id));
+}
+
+/**
  * 账号展示名首字（无头像时用作占位）。
  * @param {string} label
  */

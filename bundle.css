@@ -275,6 +275,50 @@ p {
   width: 56px;
   height: 56px;
 }
+/* 「总览」块 = 全部账号，排在头像最左；选中时和头像一样带蓝点，底色变白 */
+.account-all-btn {
+  margin-right: 6px;
+  color: #444444;
+}
+.account-all-btn.active {
+  background: #ffffff;
+  color: #111111;
+}
+/* 选账号的弹窗（全部账号范围下新建文章、记下灵感前先选一个） */
+.account-pick-dialog {
+  width: min(340px, 92vw);
+}
+.account-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 14px;
+}
+.account-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  color: #111111;
+}
+.account-pick-item:hover {
+  background: #e8e8e8;
+}
+/* 头像那一格（有图是 img，没图是首字 span） */
+.account-pick-item > :first-child {
+  flex: 0 0 auto;
+  display: inline-flex;
+  overflow: hidden;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #e0e0e0;
+}
 .account-empty {
   margin: 0;
   font-size: 11px;
@@ -977,6 +1021,10 @@ nav span {
 .list-head button:hover {
   color: #111111;
 }
+/* 上面的 display 会盖掉浏览器对 hidden 的默认隐藏（全部账号时不显示新建文件夹） */
+.list-head button[hidden] {
+  display: none;
+}
 .docs {
   overflow: auto;
   flex: 1;
@@ -1064,6 +1112,29 @@ nav span {
   color: #999999;
   font-size: 10px;
   margin-top: 7px;
+}
+/* 全部账号范围的草稿：标题前多一格账号头像，日期对齐在头像右边 */
+.doc.has-account {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+}
+.doc.has-account small {
+  grid-column: 2;
+}
+/* 选择器带上 .doc：上面的「.doc span」会把头像这一格和里面的首字压成整行 */
+.doc .doc-account {
+  display: inline-flex;
+  overflow: hidden;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #e8e8e8;
+}
+.doc .doc-account .account-avatar-fallback {
+  display: inline-flex;
+  font-size: 11px;
 }
 .doc.selected {
   background: #ffffff;
@@ -1610,36 +1681,6 @@ header .byline {
   color: #888888;
   font-size: 11px;
   letter-spacing: 0.3px;
-}
-.publish-at-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  color: #888;
-  font-size: 11px;
-  letter-spacing: 0.3px;
-  cursor: pointer;
-}
-.publish-at-field input[type="date"] {
-  width: auto;
-  min-width: 124px;
-  flex-shrink: 0;
-  padding: 2px 6px;
-  margin: 0;
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  background: #fafafa;
-  color: #555;
-  font: inherit;
-  letter-spacing: 0;
-  line-height: 1.4;
-}
-.publish-at-field input[type="date"]:focus {
-  outline: none;
-  border-color: #b0b0b0;
-  background: #fff;
 }
 .tiptap {
   outline: none;
@@ -2456,6 +2497,47 @@ th {
   gap: 6px;
   min-width: 0;
   min-height: 24px;
+}
+/* 全部账号范围：卡片左上是账号头像和名字，时间挪到名字下面一行（和账号、操作挤在一行会被截断），操作靠右 */
+.topic-card-head.has-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 6px;
+}
+.topic-card-head.has-account .topic-account {
+  grid-area: 1 / 1;
+}
+.topic-card-head.has-account time {
+  grid-area: 2 / 1;
+  line-height: 18px;
+}
+.topic-card-head.has-account .topic-card-actions {
+  grid-area: 1 / 2 / span 2;
+}
+.topic-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: #555555;
+}
+.topic-account > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topic-avatar {
+  flex: 0 0 auto;
+  display: inline-flex;
+  overflow: hidden;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #e8e8e8;
 }
 .topic-card time {
   font-size: 12px;
@@ -5013,6 +5095,25 @@ pre {
   display: block;
   margin: 0 0 24px;
 }
+/* 所有预览都适用（含 X 账号的已发布预览，它不带 wechat-preview）：
+   正文里的图、视频最宽到纸边；代码块、表格在纸内滚动；长串字符允许折行 */
+.workspace.preview-mode .paper #article-preview img,
+.workspace.preview-mode .paper #article-preview video {
+  max-width: 100%;
+  height: auto;
+}
+.workspace.preview-mode .paper #article-preview pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.workspace.preview-mode .paper #article-preview table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.workspace.preview-mode .paper #article-preview {
+  overflow-wrap: anywhere;
+}
 /* 仅含配图的段落：下边距交给图片，避免叠加倍增 */
 .wechat-preview #article-preview p:has(> img:only-child) {
   margin-bottom: 0;
@@ -6553,6 +6654,18 @@ button:disabled {
 .cal-today {
   font-size: 12px;
 }
+.cal-toggle {
+  margin-left: auto;
+  font-size: 12px;
+}
+/* 收起：只剩月份条（切换月份、今天、图例、展开），未排期紧跟着在下面 */
+.cal-page.is-collapsed .cal-weekdays,
+.cal-page.is-collapsed .cal-grid {
+  display: none;
+}
+.cal-page.is-collapsed .cal-card {
+  padding-bottom: 14px;
+}
 .cal-legend {
   display: flex;
   align-items: center;
@@ -6643,7 +6756,7 @@ button:disabled {
   gap: 6px;
   width: 100%;
   max-width: 100%;
-  padding: 2px 7px;
+  padding: 3px 7px;
   border-radius: 6px;
   font-size: 12px;
   line-height: 18px;
@@ -6656,14 +6769,15 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 已发布：白底实线边的卡片（和计划中的虚线边卡片同尺寸） */
 .cal-chip.is-published {
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid #e5e5e5;
+  background: #ffffff;
   color: #1a1a1a;
 }
 .cal-chip.is-published:hover {
-  background: #f0f0f0;
-  border-color: transparent;
+  background: #f5f5f5;
+  border-color: #d6d6d6;
 }
 .cal-chip.is-planned {
   border: 1px dashed #b9b9b9;
@@ -6681,6 +6795,8 @@ button:disabled {
   width: auto;
   max-width: 320px;
   padding: 6px 12px;
+  border: 1px solid #e5e5e5;
+  background: #ffffff;
   color: #222222;
   cursor: grab;
 }
@@ -6736,26 +6852,19 @@ button:disabled {
   height: 18px;
   border-radius: 5px;
 }
-/* 这一天的安排 */
-.cal-day-card {
-  margin-bottom: 16px;
+/* 点某一天后的浮层（openMenu 生成的容器）：标题一行，计划中的条目占一行、操作换行靠右 */
+.cal-day-pop {
   padding: 14px 16px 12px;
-  background: #f7f7f7;
-  border: 1px solid #ececec;
+  background: #ffffff;
+  border: 1px solid #e0e0e0;
   border-radius: 10px;
-}
-.cal-day-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
+  box-shadow: 0 10px 28px #00000020;
 }
 .cal-day-title {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  margin-bottom: 8px;
 }
 .cal-day-title strong {
   font-size: 15px;
@@ -6771,9 +6880,10 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  margin-top: 8px;
 }
 .cal-day-actions button,
-.cal-row button:not(.cal-chip) {
+.cal-row-actions button {
   font-size: 12px;
   padding: 6px 12px;
   flex-shrink: 0;
@@ -6784,17 +6894,24 @@ button:disabled {
   gap: 8px;
   padding: 4px 0;
 }
+/* 浮层里的一行分两行摆：上面是条目卡片，下面是操作，靠右 */
+.cal-day-pop .cal-row {
+  flex-wrap: wrap;
+}
 .cal-row .cal-chip {
-  width: auto;
-  max-width: min(520px, 60%);
+  flex: 1 0 100%;
+  max-width: 100%;
   padding: 6px 12px;
 }
 .cal-status {
   color: #888888;
   font-size: 12px;
+  flex-shrink: 0;
 }
-.cal-grow {
-  flex: 1;
+.cal-row-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
 }
 .cal-day-group-title {
   margin-top: 8px;
@@ -6898,43 +7015,7 @@ button:disabled {
   font-size: 13px;
 }
 
-/* 宽屏：未排期托盘放在月历右侧并随滚动固定，拖拽源和落点同屏；窄屏见下一条规则 */
-@media (min-width: 1400px) {
-  .cal-page {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
-    gap: 18px;
-    align-items: start;
-  }
-  .cal-page > .cal-card {
-    margin-bottom: 0;
-  }
-  .cal-page > .cal-tray {
-    position: sticky;
-    top: 24px;
-    padding: 18px 18px 20px;
-  }
-}
-
-/* 窄屏（上下布局）：未排期托盘排到月历上方并限高，让拖拽源留在首屏；没有待排期草稿时整块不显示 */
-@media (max-width: 1399px) {
-  .cal-page {
-    display: grid;
-    gap: 18px;
-  }
-  .cal-page > .cal-card {
-    margin-bottom: 0;
-  }
-  .cal-page > .cal-tray {
-    order: -1;
-    max-height: 168px;
-    overflow: auto;
-    padding: 16px 18px 18px;
-  }
-  .cal-page > .cal-tray.is-empty {
-    display: none;
-  }
-}
+/* 未排期固定排在月历下方、占满宽度：不随窗口宽度换位置（原来宽屏在右侧、窄屏在上方） */
 
 /* 总览 */
 .ov-accounts {
