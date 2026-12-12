@@ -137,6 +137,22 @@ const ymd = (d) =>
       await w.locator(".cal-day-pop").waitFor();
     };
     const pop = w.locator(".cal-day-pop");
+    /** 从浮层里的按钮弹出来的小窗要贴着那个按钮（下方放不下时在上方），不能跑到窗口角上 */
+    const near = (menu, anchor, what) => {
+      const d = (a, b) => Math.abs(a - b) <= 8;
+      assert.ok(
+        menu &&
+          d(menu.x, anchor.x) &&
+          (d(menu.y, anchor.y + anchor.height + 6) ||
+            d(menu.y + menu.height, anchor.y - 6)),
+        what + " 要贴着按钮弹出：" + JSON.stringify({ menu, anchor }),
+      );
+    };
+    const menuBox = (sel) =>
+      w
+        .locator(sel)
+        .first()
+        .evaluate((n) => n.closest(".cal-menu").getBoundingClientRect().toJSON());
     // 2. 点某一天 → 浮层贴着格子弹出（月历上方不再插卡片）→ 从菜单选一篇排到这天
     await openDay(planned);
     assert.match(await pop.textContent(), /1 篇计划/);
@@ -150,8 +166,12 @@ const ymd = (d) =>
         popBox.y + popBox.height <= cellBox.y + 1,
       "浮层在格子下方（放不下时在上方），不盖住格子",
     );
+    const pickBox = await pop.locator("[data-cal-pick]").boundingBox();
     await pop.locator("[data-cal-pick]").click();
     assert.equal(await w.locator(".cal-menu [data-cal-pick-item]").count(), 2);
+    // 某一天的浮层先收起，列表贴着按钮弹出（浮层挂在页面外层，层级最高，留在那里会盖住别的东西）
+    assert.equal(await w.locator(".cal-day-pop").count(), 0);
+    near(await menuBox(".cal-menu [data-cal-pick-item]"), pickBox, "选草稿的列表");
     // 浮层按仓库索引排序，不假设谁在前：按标题取
     assert.match(
       await nextToast(() =>
@@ -168,9 +188,18 @@ const ymd = (d) =>
     await cell(planned).locator(".cal-chip.is-planned").nth(1).waitFor();
     // 3. 改期
     await openDay(planned);
+    const rescheduleBox = await pop
+      .locator(`[data-cal-reschedule="${ids["未排期甲"]}"]`)
+      .boundingBox();
     assert.match(
       await nextToast(async () => {
         await pop.locator(`[data-cal-reschedule="${ids["未排期甲"]}"]`).click();
+        assert.equal(await w.locator(".cal-day-pop").count(), 0);
+        near(
+          await menuBox("#cal-reschedule-date"),
+          rescheduleBox,
+          "改期的日期框",
+        );
         await w.locator("#cal-reschedule-date").fill(other);
       }),
       /^已改期到 \d+月\d+日$/,
@@ -210,6 +239,9 @@ const ymd = (d) =>
     await openDay(planned);
     await pop.locator(`[data-cal-publish="${ids["计划稿"]}"]`).click();
     await w.locator("#publish-modal").waitFor();
+    // 点「发布」浮层先收起：它的层级比确认框高，留着会盖住确认框的按钮
+    assert.equal(await w.locator(".cal-day-pop").count(), 0);
+    assert.equal(await w.locator(".cal-cell.is-selected").count(), 0);
     await w.locator("#publish-ok").click();
     await w
       .locator(`[data-cal-publish="${ids["计划稿"]}"]`)

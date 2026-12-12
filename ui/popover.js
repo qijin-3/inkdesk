@@ -44,8 +44,11 @@ export function showContextMenu(x, y, items) {
 /**
  * 锚点式浮层菜单（新代码优先用这个；老调用逐步迁移）。
  * 弹在锚点下方，下方放不下时弹到上方；页面滚动时跟着锚点走。
+ * 锚点可以长在上一个浮层里（从某一天的浮层里再弹「改期」）：上一个浮层收起后锚点就不在页面上了，
+ * 这时按它收起前量到的位置摆放。
  */
 export function openMenu(anchor, html, { width = 280, onClose } = {}) {
+  const spot = anchor?.getBoundingClientRect();
   closeMenu();
   const el = document.createElement("div");
   el.className = "float-menu";
@@ -55,7 +58,7 @@ export function openMenu(anchor, html, { width = 280, onClose } = {}) {
   /** 按锚点当前位置摆放：下方放不下就弹到锚点上方，上方也放不下就贴着窗口底边 */
   const place = () => {
     raf = 0;
-    const r = anchor.getBoundingClientRect();
+    const r = anchor.isConnected ? anchor.getBoundingClientRect() : spot;
     const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
     let top = r.bottom + 6;
     const height = el.getBoundingClientRect().height;

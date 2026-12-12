@@ -106,6 +106,11 @@ export function mountCalendar(root, deps) {
     if (focusPop) menu.querySelector("button")?.focus();
     focusPop = false;
   };
+  /** 离开浮层的操作：先把浮层收掉再做。浮层挂在页面外层、层级比确认框高，留着会盖住确认框的按钮 */
+  const leave = (run) => {
+    closeMenu();
+    run();
+  };
   /** 页面和浮层共用的点击处理 */
   const dispatch = (e) => {
     const hit = (sel) => e.target.closest(sel);
@@ -123,17 +128,19 @@ export function mountCalendar(root, deps) {
       if (kb) on.focus("[data-cal-toggle]");
       return on.toggle();
     }
+    // 「改期」「选草稿」由 openMenu 换掉浮层（贴着原来的按钮弹出）；其余操作都会离开浮层
     if ((el = hit("[data-cal-pick]"))) return openPicker(el);
     if ((el = hit("[data-cal-reschedule]"))) return openReschedule(el);
     if ((el = hit("[data-cal-unschedule]")))
-      return on.schedule(el.dataset.calUnschedule, null);
-    if ((el = hit("[data-cal-publish]"))) return on.publish(el.dataset.calPublish);
+      return leave(() => on.schedule(el.dataset.calUnschedule, null));
+    if ((el = hit("[data-cal-publish]")))
+      return leave(() => on.publish(el.dataset.calPublish));
     if ((el = hit(".cal-chip[data-cal-published]")))
-      return on.openPublished(el.dataset.calPublished);
+      return leave(() => on.openPublished(el.dataset.calPublished));
     if ((el = hit(".cal-chip[data-cal-unscheduled]")))
       return openSchedule(el);
     if ((el = hit(".cal-chip[data-cal-draft]")))
-      return on.openDraft(el.dataset.calDraft);
+      return leave(() => on.openDraft(el.dataset.calDraft));
     if ((el = hit("[data-cal-day], [data-cal-more]"))) {
       const date = el.dataset.calDay || el.dataset.calMore;
       if (kb) on.focus(`[data-cal-day="${date}"]`);

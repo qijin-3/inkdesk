@@ -31690,6 +31690,7 @@ function showContextMenu(x, y, items) {
   }, 0);
 }
 function openMenu(anchor, html2, { width = 280, onClose } = {}) {
+  const spot = anchor?.getBoundingClientRect();
   closeMenu();
   const el = document.createElement("div");
   el.className = "float-menu";
@@ -31698,7 +31699,7 @@ function openMenu(anchor, html2, { width = 280, onClose } = {}) {
   document.body.appendChild(el);
   const place = () => {
     raf = 0;
-    const r = anchor.getBoundingClientRect();
+    const r = anchor.isConnected ? anchor.getBoundingClientRect() : spot;
     const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 12);
     let top = r.bottom + 6;
     const height = el.getBoundingClientRect().height;
@@ -31812,6 +31813,10 @@ function mountCalendar(root2, deps) {
     if (focusPop) menu.querySelector("button")?.focus();
     focusPop = false;
   };
+  const leave = (run3) => {
+    closeMenu();
+    run3();
+  };
   const dispatch = (e) => {
     const hit = (sel) => e.target.closest(sel);
     const kb = e.detail === 0;
@@ -31831,14 +31836,15 @@ function mountCalendar(root2, deps) {
     if (el = hit("[data-cal-pick]")) return openPicker(el);
     if (el = hit("[data-cal-reschedule]")) return openReschedule(el);
     if (el = hit("[data-cal-unschedule]"))
-      return on.schedule(el.dataset.calUnschedule, null);
-    if (el = hit("[data-cal-publish]")) return on.publish(el.dataset.calPublish);
+      return leave(() => on.schedule(el.dataset.calUnschedule, null));
+    if (el = hit("[data-cal-publish]"))
+      return leave(() => on.publish(el.dataset.calPublish));
     if (el = hit(".cal-chip[data-cal-published]"))
-      return on.openPublished(el.dataset.calPublished);
+      return leave(() => on.openPublished(el.dataset.calPublished));
     if (el = hit(".cal-chip[data-cal-unscheduled]"))
       return openSchedule(el);
     if (el = hit(".cal-chip[data-cal-draft]"))
-      return on.openDraft(el.dataset.calDraft);
+      return leave(() => on.openDraft(el.dataset.calDraft));
     if (el = hit("[data-cal-day], [data-cal-more]")) {
       const date = el.dataset.calDay || el.dataset.calMore;
       if (kb) on.focus(`[data-cal-day="${date}"]`);
