@@ -3181,7 +3181,8 @@ async function pushWechatDraft(doc) {
     });
     toast(pushedDraftMessage(result));
   } catch (e) {
-    toastError(e, "推送失败");
+    // 失败的原因多半要去别处处理（例如到公众平台加 IP 白名单，要照着抄地址），提示多留一会儿
+    toastError(e, "推送失败", { autoHide: 20000 });
   } finally {
     if (btn) btn.disabled = false;
   }

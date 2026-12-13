@@ -141,6 +141,7 @@ const splitChecks = () => {
   fs.writeFileSync(path.join(drafts, `${TITLE}.md`), BODY);
   fs.writeFileSync(path.join(drafts, "单段超限.md"), HUGE_LIST);
   fs.writeFileSync(path.join(drafts, "超过八篇.md"), NINE_BLOCKS);
+  fs.writeFileSync(path.join(drafts, "短稿.md"), "短稿正文");
   const coverPath = path.join(dir, "cover.png");
   fs.writeFileSync(coverPath, PNG_1PX);
   // 沙箱里的公众号配置是空的，这里给一份假的凭证，够走到微信接口
@@ -155,6 +156,7 @@ const splitChecks = () => {
   );
   const env = { ...process.env, INKDESK_DATA: dir, INKDESK_VAULT: vaultRoot };
   delete env.ELECTRON_RUN_AS_NODE;
+  const shots = process.env.INKDESK_UI_SHOTS;
   let app;
   try {
     app = await electron.launch({
@@ -177,8 +179,18 @@ const splitChecks = () => {
           body: media ? { name: media.name } : init?.body ? JSON.parse(init.body) : null,
         });
         const n = globalThis.wechatCalls.length;
+        // 取令牌这一步可以切成「这台电脑的 IP 不在公众号白名单」
         if (u.includes("/cgi-bin/token"))
-          return { json: async () => ({ access_token: "tok", expires_in: 7200 }) };
+          return {
+            json: async () =>
+              globalThis.wechatTokenDenied
+                ? {
+                    errcode: 40164,
+                    errmsg:
+                      "invalid ip 203.0.113.10 ipv6 ::ffff:203.0.113.10, not in whitelist rid: 00000000-0000-4000-8000-000000000001",
+                  }
+                : { access_token: "tok", expires_in: 7200 },
+          };
         if (u.includes("/media/uploadimg"))
           return { json: async () => ({ url: `https://mmbiz.qpic.cn/img/${n}` }) };
         if (u.includes("/material/add_material"))
@@ -242,6 +254,31 @@ const splitChecks = () => {
     }
     console.log("推不了的长文：两种情况都只提示，没发请求");
 
+    // 2b. 这台电脑的 IP 不在公众号白名单（40164）：提示说清是哪一步、要做什么，不带微信的英文原文；
+    //     要照着它去公众平台改，所以比普通提示留得久
+    await app.evaluate(() => {
+      globalThis.wechatTokenDenied = true;
+    });
+    await pushDraft("短稿");
+    await toastHas("IP 白名单");
+    const denied = await w.locator("#toast").textContent();
+    assert.equal(
+      denied,
+      "推送失败：这台电脑的公网 IP（203.0.113.10）不在公众号的 IP 白名单里。到微信公众平台，在 AppSecret 所在的那一页把它加进 IP 白名单，再推送一次。换了网络，公网 IP 会变。",
+    );
+    assert.doesNotMatch(denied, /invalid ip|not in whitelist|rid:/i);
+    assert.equal(await w.locator("#push-wechat").isEnabled(), true, "按钮恢复可按");
+    await w.waitForTimeout(5000);
+    assert.equal(await w.locator("#toast.show").count(), 1, "推送失败的提示要多留一会儿");
+    if (shots) {
+      fs.mkdirSync(shots, { recursive: true });
+      await w.screenshot({ path: path.join(shots, "wechat-push-ip-whitelist.png") });
+    }
+    await app.evaluate(() => {
+      globalThis.wechatTokenDenied = false;
+    });
+    console.log("IP 不在公众号白名单：提示说清原因和下一步，不带英文原文");
+
     // 3. 长文：自动分篇，各成一条独立草稿
     await pushDraft(TITLE);
     await toastHas("已推送到草稿箱", 60000);
@@ -290,7 +327,7 @@ const splitChecks = () => {
       `已推送到草稿箱「${TITLE}（一）」等 ${made.length} 条草稿（上传 ${images} 张图）`,
     );
     assert.deepEqual(errors, []);
-    console.log("PASS wechat-split-ui: split function checks; long article split into independent drafts in order; unsplittable articles stop before any request");
+    console.log("PASS wechat-split-ui: split function checks; long article split into independent drafts in order; unsplittable articles stop before any request; IP-not-in-whitelist (40164) explains what to do and stays readable");
   } finally {
     if (app) await app.close();
     fs.rmSync(dir, { recursive: true, force: true });

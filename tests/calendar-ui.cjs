@@ -108,6 +108,31 @@ const ymd = (d) =>
     const tray = w.locator(".cal-tray .cal-chip.is-unscheduled");
     assert.equal(await tray.count(), 2);
     assert.equal(await tray.first().getAttribute("draggable"), "true");
+    /** 未排期的草稿一篇一行：各占满一整行，一篇在另一篇下面 */
+    const onePerLine = async (where) => {
+      const boxes = [];
+      for (let i = 0; i < (await tray.count()); i++)
+        boxes.push(await tray.nth(i).boundingBox());
+      const inner = await w
+        .locator(".cal-tray")
+        .evaluate(
+          (n) =>
+            n.clientWidth -
+            parseFloat(getComputedStyle(n).paddingLeft) -
+            parseFloat(getComputedStyle(n).paddingRight),
+        );
+      for (let i = 1; i < boxes.length; i++)
+        assert.ok(
+          boxes[i].y >= boxes[i - 1].y + boxes[i - 1].height - 1,
+          `${where}：未排期的草稿一篇一行 ${JSON.stringify(boxes)}`,
+        );
+      for (const b of boxes)
+        assert.ok(
+          Math.abs(b.width - inner) <= 2,
+          `${where}：每篇占满一行 ${JSON.stringify({ b, inner })}`,
+        );
+    };
+    await onePerLine("当前账号");
     // 1b. 未排期在月历下方（宽屏、窄屏都是），占满宽度；已发布的条目也是卡片
     const trayBelow = async () => {
       const [card, trayBox] = await Promise.all([
@@ -273,6 +298,7 @@ const ymd = (d) =>
     );
     assert.equal(await w.locator('[data-page="calendar"].chosen').count(), 1);
     assert.equal(await w.locator(".cal-tray-group").count(), 1);
+    await onePerLine("全部账号");
     assert.ok(
       (await w.locator(".cal-chip .cal-avatar").count()) > 0,
       "全部账号下条目带头像",
@@ -297,6 +323,12 @@ const ymd = (d) =>
     assert.equal(await w.locator(".cal-grid").isVisible(), false);
     assert.equal(await w.locator(".cal-weekdays").isVisible(), false);
     assert.equal(await w.locator("[data-cal-toggle]").textContent(), "展开");
+    // 展开收起是图标加文字的按钮
+    assert.equal(
+      await w.locator("[data-cal-toggle] svg").count(),
+      1,
+      "展开按钮带图标",
+    );
     const [bar, trayNear] = await Promise.all([
       w.locator(".cal-bar").boundingBox(),
       w.locator(".cal-tray").boundingBox(),
@@ -319,6 +351,11 @@ const ymd = (d) =>
     await w.locator("[data-cal-toggle]").click();
     await w.locator(".cal-grid").waitFor();
     assert.equal(await w.locator("[data-cal-toggle]").textContent(), "收起");
+    assert.equal(
+      await w.locator("[data-cal-toggle] svg").count(),
+      1,
+      "收起按钮带图标",
+    );
     // 8c. 未排期的草稿点一下 → 选日期 → 排到那天
     assert.match(
       await nextToast(async () => {

@@ -117,17 +117,21 @@ test("calendarHtml：周一起始补满整周、图例计数、今天", async ()
   assert.match(html, /cal-chip is-planned is-late" data-cal-draft="d2"/, "逾期计划项");
 });
 
-test("calendarHtml：收起时页面带收起的类名、按钮变成「展开」；月份条还在", async () => {
+test("calendarHtml：收起时页面带收起的类名、按钮变成带图标的「展开」；月份条还在", async () => {
   const html = await calHtml({ collapsed: true });
   assert.match(html, /<section class="dashboard cal-page is-collapsed">/);
+  // 展开收起是图标加文字：收起时箭头朝下（点开），展开时朝上（收起）
   assert.match(
     html,
-    /<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="false">展开</,
+    /<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="false"><svg[^>]*><path d="m6 9 6 6 6-6"\/><\/svg>展开</,
   );
   assert.match(html, /2026年12月/);
   const open = await calHtml({});
   assert.doesNotMatch(open, /is-collapsed/);
-  assert.match(open, /data-cal-toggle aria-expanded="true">收起</);
+  assert.match(
+    open,
+    /data-cal-toggle aria-expanded="true"><svg[^>]*><path d="m18 15-6-6-6 6"\/><\/svg>收起</,
+  );
 });
 
 test("calendarHtml：一天超过两条时折叠成「还有 N 篇」", async () => {

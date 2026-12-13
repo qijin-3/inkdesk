@@ -107,6 +107,9 @@
   font-size: 12px;
 }
 .cal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
   font-size: 12px;
 }
@@ -243,9 +246,8 @@
   border-color: #d9a49e;
   color: #b42318;
 }
+/* 未排期的草稿一篇一行，各占满一行 */
 .cal-chip.is-unscheduled {
-  width: auto;
-  max-width: 320px;
   padding: 6px 12px;
   border: 1px solid #e5e5e5;
   background: #ffffff;
@@ -397,8 +399,8 @@
 }
 .cal-tray-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
 }
 .cal-tray-group + .cal-tray-group {
   margin-top: 12px;

@@ -18,11 +18,25 @@ const path = require("node:path");
 async function wechatJson(url, init) {
   const res = await fetch(url, init);
   const data = await res.json();
-  if (data.errcode && data.errcode !== 0)
-    throw Error(
-      `微信接口错误 ${data.errcode}：${data.errmsg || "未知错误"}`,
-    );
+  if (data.errcode && data.errcode !== 0) throw Error(wechatError(data));
   return data;
+}
+
+/**
+ * 微信接口报错时给用户看的原因：多数照搬微信的说明，个别几种说清是哪一步、接下来做什么。
+ * @param {{ errcode?: number, errmsg?: string }} data
+ */
+function wechatError(data) {
+  // 微信只允许白名单里的 IP 用 AppSecret 取令牌；家庭和手机网络的公网 IP 会变。
+  // 微信的原话带请求编号（rid），只进主进程的控制台
+  if (data.errcode === 40164) {
+    console.error(`微信接口错误 40164：${data.errmsg || ""}`);
+    const ip = /invalid ip\s*([0-9a-f:.]+)/i.exec(data.errmsg || "")?.[1];
+    return ip
+      ? `这台电脑的公网 IP（${ip}）不在公众号的 IP 白名单里。到微信公众平台，在 AppSecret 所在的那一页把它加进 IP 白名单，再推送一次。换了网络，公网 IP 会变。`
+      : "这台电脑的公网 IP 不在公众号的 IP 白名单里。到微信公众平台，在 AppSecret 所在的那一页查看并补上 IP 白名单，再推送一次。换了网络，公网 IP 会变。";
+  }
+  return `微信接口错误 ${data.errcode}：${data.errmsg || "未知错误"}`;
 }
 
 /**

@@ -208,6 +208,44 @@ test("uploadContentGif：接口报错或缺 url 时抛错（界面会显示原�
   }
 });
 
+test("取 access_token 时这台电脑的 IP 不在公众号白名单（40164）：报错说清要做什么，不带微信的英文原文", async (t) => {
+  const wechatMp = require("../wechat-mp.cjs");
+  const replies = [
+    {
+      errcode: 40164,
+      errmsg:
+        "invalid ip 203.0.113.10 ipv6 ::ffff:203.0.113.10, not in whitelist rid: 00000000-0000-4000-8000-000000000001",
+    },
+    { errcode: 40164, errmsg: "invalid ip, not in whitelist" },
+  ];
+  const orig = global.fetch;
+  global.fetch = async () => ({ json: async () => replies.shift() });
+  // 微信的原话（带 rid）只进主进程的控制台
+  const logged = [];
+  const spy = t.mock.method(console, "error", (...xs) =>
+    logged.push(xs.map(String).join(" ")),
+  );
+  try {
+    await assert.rejects(
+      () => wechatMp.getAccessToken("wxid", "secret", {}),
+      {
+        message:
+          "这台电脑的公网 IP（203.0.113.10）不在公众号的 IP 白名单里。到微信公众平台，在 AppSecret 所在的那一页把它加进 IP 白名单，再推送一次。换了网络，公网 IP 会变。",
+      },
+    );
+    // 认不出 IP 时也说要做什么
+    await assert.rejects(() => wechatMp.getAccessToken("wxid", "secret", {}), {
+      message:
+        "这台电脑的公网 IP 不在公众号的 IP 白名单里。到微信公众平台，在 AppSecret 所在的那一页查看并补上 IP 白名单，再推送一次。换了网络，公网 IP 会变。",
+    });
+  } finally {
+    spy.mock.restore();
+    global.fetch = orig;
+  }
+  assert.equal(logged.length, 2);
+  assert.match(logged[0], /40164[\s\S]*rid: 00000000-0000-4000-8000-000000000001/);
+});
+
 test("uploadContentImage 仍走正文图片接口，uploadPermanentImage 仍取 media_id（特征测试）", async () => {
   const wechatMp = require("../wechat-mp.cjs");
   const calls = [];

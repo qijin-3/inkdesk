@@ -438,6 +438,9 @@ var ChevronLeft = [["path", { d: "m15 18-6-6 6-6" }]];
 // node_modules/lucide/dist/esm/icons/chevron-right.mjs
 var ChevronRight = [["path", { d: "m9 18 6-6-6-6" }]];
 
+// node_modules/lucide/dist/esm/icons/chevron-up.mjs
+var ChevronUp = [["path", { d: "m18 15-6-6-6 6" }]];
+
 // node_modules/lucide/dist/esm/icons/circle-user.mjs
 var CircleUser = [
   ["circle", { cx: "12", cy: "12", r: "10" }],
@@ -865,6 +868,7 @@ var I = {
   chevronDown: (o) => icon(ChevronDown, o),
   chevronLeft: (o) => icon(ChevronLeft, o),
   chevronRight: (o) => icon(ChevronRight, o),
+  chevronUp: (o) => icon(ChevronUp, o),
   chat: (o) => icon(MessageSquare, o),
   pen: (o) => icon(PenLine, o),
   trash: (o) => icon(Trash, o),
@@ -29128,7 +29132,7 @@ function trayHtml(model, view) {
 }
 function calendarHtml(model, view) {
   const legend = `<div class="cal-legend"><span><i class="cal-dot is-published"></i>\u5DF2\u53D1\u5E03 ${fmtCount(model.published)}</span><span><i class="cal-dot is-planned"></i>\u8BA1\u5212 ${fmtCount(model.planned)}</span>${model.undated ? `<span class="cal-undated" title="\u6709 ${fmtCount(model.undated)} \u7BC7\u5DF2\u53D1\u5E03\u6587\u7AE0\u6CA1\u586B\u53D1\u5E03\u65F6\u95F4\uFF0C\u4E0D\u8FDB\u65E5\u5386">\u672A\u586B\u53D1\u5E03\u65F6\u95F4 ${fmtCount(model.undated)}</span>` : ""}</div>`;
-  const toggle = `<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="${view.collapsed ? "false" : "true"}">${view.collapsed ? "\u5C55\u5F00" : "\u6536\u8D77"}</button>`;
+  const toggle = `<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="${view.collapsed ? "false" : "true"}">${view.collapsed ? I.chevronDown() : I.chevronUp()}${view.collapsed ? "\u5C55\u5F00" : "\u6536\u8D77"}</button>`;
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u65E5\u5386</h1></div></header><section class="dashboard cal-page${view.collapsed ? " is-collapsed" : ""}"><div class="cal-card"><div class="cal-bar"><div class="cal-month"><button type="button" class="ghost icon-btn" data-cal-shift="-1" aria-label="\u4E0A\u4E2A\u6708" title="\u4E0A\u4E2A\u6708">${I.chevronLeft()}</button><strong>${model.year}\u5E74${model.month}\u6708</strong><button type="button" class="ghost icon-btn" data-cal-shift="1" aria-label="\u4E0B\u4E2A\u6708" title="\u4E0B\u4E2A\u6708">${I.chevronRight()}</button><button type="button" class="ghost cal-today" data-cal-today>\u4ECA\u5929</button></div>${legend}${toggle}</div><div class="cal-weekdays" aria-hidden="true">${import_calendar3.WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}</div><div class="cal-grid">${gridHtml(model, view)}</div></div>${trayHtml(model, view)}</section>`;
 }
 function calendarEmptyHtml() {
@@ -36379,7 +36383,7 @@ async function pushWechatDraft(doc3) {
     });
     toast(pushedDraftMessage(result));
   } catch (e) {
-    toastError(e, "\u63A8\u9001\u5931\u8D25");
+    toastError(e, "\u63A8\u9001\u5931\u8D25", { autoHide: 2e4 });
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -38502,6 +38506,7 @@ lucide/dist/esm/icons/calendar.mjs:
 lucide/dist/esm/icons/chevron-down.mjs:
 lucide/dist/esm/icons/chevron-left.mjs:
 lucide/dist/esm/icons/chevron-right.mjs:
+lucide/dist/esm/icons/chevron-up.mjs:
 lucide/dist/esm/icons/circle-user.mjs:
 lucide/dist/esm/icons/columns-3.mjs:
 lucide/dist/esm/icons/copy.mjs:

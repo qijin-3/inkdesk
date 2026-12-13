@@ -85,7 +85,7 @@ export function dayPopHtml(day, view, canPick) {
   return `<div class="cal-day-title"><strong>${monthDay(day.date)}</strong><span>周${WEEKDAYS[day.weekday]}</span>${count ? `<span class="cal-count">${count}</span>` : ""}</div>${body}${canPick ? '<div class="cal-day-actions"><button type="button" data-cal-pick>选一篇草稿排到这天</button></div>' : ""}`;
 }
 
-/** 未排期草稿：当前账号是一排卡片；全部账号按账号分组 */
+/** 未排期草稿：一篇一行；全部账号按账号分组 */
 function trayHtml(model, view) {
   const list = model.unscheduled;
   const groups = [];
@@ -118,7 +118,8 @@ function trayHtml(model, view) {
  */
 export function calendarHtml(model, view) {
   const legend = `<div class="cal-legend"><span><i class="cal-dot is-published"></i>已发布 ${fmtCount(model.published)}</span><span><i class="cal-dot is-planned"></i>计划 ${fmtCount(model.planned)}</span>${model.undated ? `<span class="cal-undated" title="有 ${fmtCount(model.undated)} 篇已发布文章没填发布时间，不进日历">未填发布时间 ${fmtCount(model.undated)}</span>` : ""}</div>`;
-  const toggle = `<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="${view.collapsed ? "false" : "true"}">${view.collapsed ? "展开" : "收起"}</button>`;
+  // 展开收起是图标加文字：收起时箭头朝下（点开），展开时朝上（收起）
+  const toggle = `<button type="button" class="ghost cal-toggle" data-cal-toggle aria-expanded="${view.collapsed ? "false" : "true"}">${view.collapsed ? I.chevronDown() : I.chevronUp()}${view.collapsed ? "展开" : "收起"}</button>`;
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">日历</h1></div></header><section class="dashboard cal-page${view.collapsed ? " is-collapsed" : ""}"><div class="cal-card"><div class="cal-bar"><div class="cal-month"><button type="button" class="ghost icon-btn" data-cal-shift="-1" aria-label="上个月" title="上个月">${I.chevronLeft()}</button><strong>${model.year}年${model.month}月</strong><button type="button" class="ghost icon-btn" data-cal-shift="1" aria-label="下个月" title="下个月">${I.chevronRight()}</button><button type="button" class="ghost cal-today" data-cal-today>今天</button></div>${legend}${toggle}</div><div class="cal-weekdays" aria-hidden="true">${WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}</div><div class="cal-grid">${gridHtml(model, view)}</div></div>${trayHtml(model, view)}</section>`;
 }
 
