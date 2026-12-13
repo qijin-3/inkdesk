@@ -29,6 +29,19 @@ test("router 无死通道：API_CHANNELS 全在 preload 白名单", () => {
   assert.deepEqual(dead, []);
 });
 
+test("router 的通道在主进程里都有处理：直连或在 passthrough 名单里（漏了运行时会报 No handler registered）", () => {
+  const set = main.match(/const passthrough = new Set\(\[([\s\S]*?)\]\);/);
+  assert.ok(set, "passthrough set not found");
+  const passthrough = listOf(
+    "const passthrough = [" + set[1] + "];",
+    "passthrough",
+  );
+  const missing = api.filter(
+    (c) => !direct.includes(c) && !passthrough.includes(c),
+  );
+  assert.deepEqual(missing, []);
+});
+
 test("通道名无重复", () => {
   for (const [n, l] of [["API_CHANNELS", api], ["preload channels", channels]]) {
     assert.equal(new Set(l).size, l.length, n + " has duplicates");

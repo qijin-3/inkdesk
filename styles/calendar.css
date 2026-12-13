@@ -546,7 +546,7 @@
   font-size: 12px;
   margin-top: 14px;
 }
-.ov-two {
+.ov-lists {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 18px;

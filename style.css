@@ -1,6 +1,7 @@
 @import url('./styles/base.css');
 @import url('./styles/sidebar-accounts.css');
 @import url('./styles/settings-skills.css');
+@import url('./styles/mcp-settings.css');
 @import url('./styles/editor-preview.css');
 @import url('./styles/social-publish.css');
 @import url('./styles/assistant-review.css');

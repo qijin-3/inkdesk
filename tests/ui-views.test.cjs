@@ -229,7 +229,8 @@ test("settingsHtml：标签导航 + 配置页（版本、仓库路径）", async
   const { settingsHtml } = await load("ui/settings-view.js", "ui-views-settings.test.cjs");
   const html = settingsHtml("config", SETTINGS_ST, SETTINGS_ACCOUNTS);
   assert.match(html, /<nav class="settings-tabs" role="tablist">/);
-  assert.equal((html.match(/role="tab" data-settings-tab=/g) || []).length, 5);
+  assert.equal((html.match(/role="tab" data-settings-tab=/g) || []).length, 6);
+  assert.match(html, /data-settings-tab="mcp" aria-selected="false" class="">MCP</);
   assert.match(html, /data-settings-tab="config" aria-selected="true" class="active">配置</);
   assert.match(html, /data-settings-tab="skills" aria-selected="false" class="">技能</);
   assert.match(html, /当前版本<\/span><strong class="settings-version">0\.3\.3</);
@@ -300,7 +301,7 @@ test("modelPickerHtml：按可选 Agent 分组，当前模型打勾", async () =
   assert.match(empty, /aria-label="选择模型：默认"/);
 });
 
-test("overviewHtml：账号卡统计与页脚、两张列表", async () => {
+test("overviewHtml：账号卡统计与页脚、接下来 14 天一张列表", async () => {
   const { overviewHtml } = await load("ui/overview.js", "ui-views-overview.test.cjs");
   const { overviewModel } = require("../calendar.cjs");
   const html = overviewHtml(overviewModel(CAL_STATE, { today: "2026-12-05" }), CAL_STATE.accounts);
@@ -319,7 +320,9 @@ test("overviewHtml：账号卡统计与页脚、两张列表", async () => {
   assert.match(html, /接下来 14 天<span class="cal-count">3 篇计划<\/span>/);
   assert.match(html, /data-cal-board>查看排期看板</);
   assert.match(html, /ov-row" data-cal-draft="d2"[^>]*>[\s\S]*?<em class="cal-late">逾期<\/em>/);
-  assert.equal((html.match(/ov-row" data-cal-published/g) || []).length, 2);
+  // 总览不放已发布的笔记列表：要看已发布，去各账号的仪表盘或日历
+  assert.doesNotMatch(html, /data-cal-published|最近发布/);
+  assert.equal((html.match(/class="ov-list"/g) || []).length, 1);
   assert.match(html, /<span class="ov-date">12\/05<\/span>/);
 });
 
@@ -334,7 +337,7 @@ test("overviewHtml：没有计划、没有账号时的空态", async () => {
   assert.match(html, /接下来 14 天没有计划发布的草稿/);
   assert.match(html, /data-cal-board>查看排期看板</, "入口按钮始终在标题右侧");
   assert.match(
-    overviewHtml({ accounts: [], upcoming: [], recent: [] }, []),
+    overviewHtml({ accounts: [], upcoming: [] }, []),
     /请在设置中添加账号/,
   );
 });
@@ -959,6 +962,57 @@ test("toastError：应用报错带原因，引擎报错只显示兜底文案并�
   ]);
   assert.equal(logged.length, 2, "只有引擎报错的原文写进控制台");
   assert.match(String(logged[0][0]), /Unexpected token/);
+});
+
+test("toast：带按钮的提示默认不收，给了时长到点就收；后一条从头计时，不被前一条的定时器提前收起", async (t) => {
+  const { toast, hideToast } = await load("ui/dom.js", "ui-views-dom-toast.test.cjs");
+  assert.equal(typeof toast, "function");
+  // node 里没有 document：只记下提示条此刻是否显示
+  let shown = false;
+  const fake = {
+    replaceChildren() {},
+    append() {},
+    classList: {
+      toggle() {},
+      add: (c) => c === "show" && (shown = true),
+      remove: (c) => c === "show" && (shown = false),
+    },
+  };
+  const prev = globalThis.document;
+  globalThis.document = {
+    querySelector: (sel) => (sel === "#toast" ? fake : null),
+    createTextNode: (x) => x,
+    createElement: () => ({}),
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    // 普通提示 3.8 秒后收
+    toast("已复制");
+    t.mock.timers.tick(3700);
+    assert.equal(shown, true);
+    t.mock.timers.tick(200);
+    assert.equal(shown, false);
+    // 带按钮的提示默认不收
+    toast("第一篇", { action: { label: "查看", run() {} } });
+    t.mock.timers.tick(60000);
+    assert.equal(shown, true);
+    // 给了时长的带按钮提示（MCP 写入的提示）：两条接连出现，第二条要自己满 8 秒
+    hideToast();
+    toast("第一篇", { action: { label: "查看", run() {} }, autoHide: 8000 });
+    t.mock.timers.tick(5000);
+    toast("第二篇", { action: { label: "查看", run() {} }, autoHide: 8000 });
+    t.mock.timers.tick(3500);
+    assert.equal(shown, true, "第一条的 8 秒到了，第二条还在");
+    // 第二条是第 5 秒出现的，第 13 秒才轮到它
+    t.mock.timers.tick(4400);
+    assert.equal(shown, true);
+    t.mock.timers.tick(200);
+    assert.equal(shown, false, "第二条自己满 8 秒才收");
+  } finally {
+    t.mock.timers.reset();
+    if (prev === undefined) delete globalThis.document;
+    else globalThis.document = prev;
+  }
 });
 
 test("calendarHtml：没有待排期草稿时托盘带 is-empty（窄屏下整块不显示）", async () => {

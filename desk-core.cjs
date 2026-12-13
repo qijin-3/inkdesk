@@ -4,6 +4,7 @@ const State = require("./core/state.cjs");
 const Materials = require("./core/materials.cjs");
 const Groups = require("./core/groups.cjs");
 const Notes = require("./core/notes.cjs");
+const McpServer = require("./core/mcp-server.cjs");
 
 /** 与 preload 一致的 API 通道名 */
 const { invoke, API_CHANNELS } = require("./core/router.cjs");
@@ -23,6 +24,9 @@ class DeskCore {
     this.accountModel = null;
     this.onAgentProgress = null;
     this.onAgentEvent = null;
+    this.onMcpChange = null;
+    /** MCP 的设置与运行期状态，见 core/mcp.cjs 的 initRuntime */
+    this.mcp = null;
     /** @type {Record<string, { token?: string, expiresAt?: number }>} appId → token cache */
     this.wechatTokenCache = {};
   }
@@ -81,6 +85,10 @@ class DeskCore {
   deleteDraftProject(data) { return Materials.deleteDraftProject(this, data); }
   moveDraft(data) { return Materials.moveDraft(this, data); }
   scheduleDraft(payload) { return Materials.scheduleDraft(this, payload); }
+  bootMcp() { return McpServer.boot(this); }
+  mcpStatus() { return McpServer.status(this); }
+  mcpEnable(data) { return McpServer.enable(this, data); }
+  mcpRotateToken() { return McpServer.rotateToken(this); }
   projectUpload(payload) { return Materials.projectUpload(this, payload); }
   finalize(payload) { return Materials.finalize(this, payload); }
   toDraft(rel) { return Materials.toDraft(this, rel); }

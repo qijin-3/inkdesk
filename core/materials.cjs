@@ -1,7 +1,14 @@
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { localDate, publishDefaults, exactDate } = require("../calendar.cjs");
+const {
+  addDays,
+  localDate,
+  publishDefaults,
+  exactDate,
+} = require("../calendar.cjs");
 const Groups = require("./groups.cjs");
+const Notes = require("./notes.cjs");
 
 /**
  * 列出素材库，并用当前草稿标题补全引用信息。
@@ -223,6 +230,86 @@ function scheduleDraft(core, payload) {
   return { ...core.reload(), dataPath: core.data };
 }
 
+/**
+ * 把账号参数解析成规范的账号 id。不存在时报错，并把可用的账号列出来。
+ * @param {string} asked
+ * @returns {string}
+ */
+function resolveAccount(core, asked) {
+  try {
+    return core.vault.resolveAccountId(String(asked || "").trim());
+  } catch {
+    const list = core.vault.listAccountsWithStats();
+    throw Error(
+      list.length
+        ? `没有叫「${String(asked || "").trim()}」的账号。可用账号：${list
+            .map(
+              (a) => `${a.id}（${a.label}，${a.mode === "x" ? "X" : "小红书"}）`,
+            )
+            .join("、")}`
+        : "仓库里还没有账号，请先在 Aster 的设置里添加",
+    );
+  }
+}
+
+/**
+ * 写入排期文章：新建一篇带发布时间的草稿。只写这一篇，不动别的文章，
+ * 也不等 AI 改完别的文章（AI 正在运行时也能写）。
+ * 写完把它放进主进程手里的草稿列表：查重和页面来取都靠它，页面那边由调用方通知。
+ * @param {{ account: string, title: string, content: string, publish_date: string, createdBy?: string }} payload
+ * @returns {{ created: boolean, doc: object }}
+ */
+function createScheduledDraft(core, payload) {
+  const accountId = resolveAccount(core, payload?.account);
+  const title = String(payload?.title ?? "").trim();
+  if (!title) throw Error("标题不能为空");
+  if (title.length > 100) throw Error("标题超过 100 个字符，请缩短");
+  // 标题就是文件名。会改写文件名的写法都拒掉，查重才认得出来是同一篇
+  if (/[\r\n]/.test(title)) throw Error("标题里不能换行");
+  if (/[#^\[\]|*\\<>:?/]/.test(title))
+    throw Error("标题里不能包含 # ^ [ ] | * \\ < > : ? / 这些字符");
+  if (/^\.|\.$/.test(title)) throw Error("标题不能以点开头或结尾");
+  const body = String(payload?.content ?? "");
+  if (!body.trim()) throw Error("正文不能为空");
+  if (body.length > 100000)
+    throw Error("正文超过 10 万个字符，请拆成多篇");
+  if (/!\[/.test(body)) throw Error("正文里不能带图片，配图请在 Aster 里插入");
+  const today = localDate();
+  const date = exactDate(payload?.publish_date);
+  if (!date) throw Error("publish_date 要写成 2026-12-20 这样的真实日期");
+  const latest = addDays(today, 731);
+  if (date < today) throw Error(`排期日期不能早于今天（${today}）`);
+  if (date > latest) throw Error(`排期日期最远到 ${latest}`);
+  const existing = (core.store.documents || []).find(
+    (d) =>
+      Notes.sameAccount(core, d.account, accountId) &&
+      d.title === title &&
+      exactDate(d.publishAt) === date &&
+      d.status !== "final" &&
+      d.status !== "archive",
+  );
+  if (existing) return { created: false, doc: existing };
+  const doc = {
+    id: crypto.randomUUID(),
+    title,
+    body,
+    account: accountId,
+    publishAt: date,
+    createdBy: String(payload?.createdBy || "").trim() || "AI 助手",
+    updated: new Date().toISOString(),
+    chat: [],
+    titles: [],
+    prompts: [],
+    topics: [],
+    checks: [],
+    snapshots: [],
+  };
+  core.vault.saveDoc(doc);
+  core.store.documents ||= [];
+  core.store.documents.unshift(doc);
+  return { created: true, doc };
+}
+
 module.exports = {
   listMaterials,
   deleteDraft,
@@ -235,4 +322,6 @@ module.exports = {
   deleteDraftProject,
   moveDraft,
   scheduleDraft,
+  resolveAccount,
+  createScheduledDraft,
 };

@@ -36,6 +36,7 @@ import {
 import { openBackupSync } from "./ui/backup-sync.js";
 import { calendarEmptyHtml } from "./ui/calendar-view.js";
 import { settingsHtml } from "./ui/settings-view.js";
+import { mountMcpSettings } from "./ui/mcp-settings.js";
 import { mountCalendar } from "./ui/calendar.js";
 import { bindOverview, overviewHtml } from "./ui/overview.js";
 import { sidebarHtml } from "./ui/sidebar-view.js";
@@ -580,7 +581,10 @@ function sync() {
     editorHTML = html;
   }
 }
+/** 整页每重绘一次加一：等着补绘的地方凭它知道页面是不是已经被别处重绘过 */
+let renderSeq = 0;
 function render() {
+  renderSeq++;
   saveProfileEditor = null;
   if (!pending || pending.doc !== current?.id) {
     reviewMode = false;
@@ -1938,7 +1942,10 @@ function renderWriteInner() {
     ? "帖文首句，方便检索"
     : "给这个想法起个名字";
   // 发布日期在发布的确认框里填（默认点「发布」的那一天），页眉只放日期
-  const bylineMeta = new Date().toLocaleDateString("zh-CN");
+  const bylineMeta =
+    (current.createdBy
+      ? `<span class="byline-origin" title="AI 助手通过 MCP 排进来的文章，发布前看一眼">来自 ${esc(current.createdBy)}</span> · `
+      : "") + new Date().toLocaleDateString("zh-CN");
   $("#main").innerHTML =
     `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">发布</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="加粗">${I.bold()}</button><button data-fmt="italic" title="斜体">${I.italic()}</button><button data-fmt="heading1" title="一级标题">${I.h1()}</button><button data-fmt="heading" title="二级标题">${I.h2()}</button><button data-fmt="bulletList" title="列表">${I.list()}</button><button data-fmt="blockquote" title="引用">${I.quote()}</button><button id="image" title="插入图片">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="文章分组" title="分组影响本地同步默认路径">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="审阅" aria-haspopup="true" aria-expanded="false">${I.eye()} 审阅</button><div class="selection-bar" hidden><span id="selection-label">选中正文，让 AI 帮你推敲</span><button id="tag-selection">${I.tags()} 引用选段</button></div></div><button id="focus" title="专注">${I.focus()} 专注</button><button id="article-materials" title="本文素材">${I.library()} 素材</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">审阅中</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">全部接受</button><button type="button" data-inline="reject-all">全部拒绝</button><button type="button" data-inline="finish" class="primary">完成</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc(titlePlaceholder)}" aria-label="标题" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>添加到 AI 对话</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
@@ -3279,7 +3286,6 @@ function renderDashboardInner() {
         render();
       },
       openDraft,
-      openPublished: (rel) => openPublishedAnywhere(rel, "dashboard"),
     });
     $("#refresh-dashboard").onclick = () => refreshDashboardData();
     return;
@@ -4276,7 +4282,8 @@ function renderSettings() {
     settingsTab !== "agents" &&
     settingsTab !== "accounts" &&
     settingsTab !== "groups" &&
-    settingsTab !== "skills"
+    settingsTab !== "skills" &&
+    settingsTab !== "mcp"
   )
     settingsTab = "config";
   $("#main").innerHTML = settingsHtml(settingsTab, state, accountList());
@@ -4301,6 +4308,13 @@ function renderSettings() {
       () => {},
       { layout: "sections" },
     );
+  }
+  if (settingsTab === "mcp") {
+    mountMcpSettings($("#mcp-settings-root"), {
+      api,
+      state: () => state,
+      apply: applyAccountState,
+    });
   }
   if (settingsTab === "agents") {
     mountAgentsSettings();
@@ -4624,6 +4638,111 @@ async function applyAccountState(result) {
   pending = null;
   await refreshDraftProjects();
   render();
+}
+/** MCP 写入的通知攒 0.8 秒再处理：连着来几篇时只存盘、重绘、提示一次 */
+let mcpTimer = 0;
+let mcpEvents = [];
+function onMcpChange(e) {
+  if (e?.type !== "draft-created") return;
+  mcpEvents.push(e);
+  clearTimeout(mcpTimer);
+  mcpTimer = setTimeout(applyMcpChanges, 800);
+}
+/**
+ * 焦点在输入处（正文、标题、输入框、下拉）且窗口在前台：这时重绘会打断输入。
+ * 窗口在后台时不算：人不在这里打字。
+ */
+const isTyping = () => {
+  const a = document.activeElement;
+  return (
+    document.hasFocus() &&
+    !!a &&
+    a !== document.body &&
+    (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+  );
+};
+/** 用户最近一次按键、点按、滚动的时间；鼠标或触控板此刻是否按着 */
+let lastInput = 0;
+let pointerHeld = false;
+{
+  const note = () => (lastInput = Date.now());
+  for (const type of ["keydown", "wheel"])
+    document.addEventListener(type, note, { capture: true, passive: true });
+  for (const type of ["pointerdown", "pointerup", "pointercancel"])
+    document.addEventListener(
+      type,
+      (e) => {
+        pointerHeld = e.type === "pointerdown";
+        note();
+      },
+      { capture: true, passive: true },
+    );
+}
+/** 挂在页面外层的浮层和小窗（确认框、右键菜单、日历浮层、版本历史、素材抽屉…）：重绘会把它们收掉 */
+const OPEN_OVERLAYS =
+  ".modal, .context-menu, .float-menu, .composer-add-menu, .version-dropdown, .reference-drawer, #outline-popover";
+let quietTimer = 0;
+/**
+ * 等页面安静了再重绘，免得打断用户。正在输入、点击做到一半（鼠标还按着）、开着浮层或小窗时都先等；
+ * 窗口在前台时还要等 0.7 秒内没有按键、点按、滚动——重绘会换掉按下的那个按钮，那一下点击就丢了。
+ * 窗口在后台时没人在这里操作，可以直接重绘。期间整页被别处重绘过就不用再补。
+ */
+function renderWhenQuiet() {
+  clearInterval(quietTimer);
+  const seq = renderSeq;
+  quietTimer = setInterval(() => {
+    if (isTyping() || pointerHeld || document.querySelector(OPEN_OVERLAYS))
+      return;
+    if (document.hasFocus() && Date.now() - lastInput < 700) return;
+    clearInterval(quietTimer);
+    if (renderSeq === seq) render();
+  }, 250);
+}
+/**
+ * 把 MCP 新建的草稿并进来：先存盘，再从磁盘读一遍，只添新的那几篇，不换掉手里其它的。
+ * 提示立刻出；重绘等页面安静了再做（见 renderWhenQuiet）。
+ */
+async function applyMcpChanges() {
+  const events = mcpEvents;
+  mcpEvents = [];
+  sync();
+  await persist();
+  const known = new Set(state.documents.map((d) => d.id));
+  let added = [];
+  try {
+    added = (await api("refresh")).documents.filter((d) => !known.has(d.id));
+  } catch {
+    added = [];
+  }
+  if (added.length) {
+    state.documents.push(...added);
+    await refreshDraftProjects();
+    renderWhenQuiet();
+  }
+  mcpToast(added, events);
+}
+/** 提示有人写入了排期文章，带「查看」。带按钮的提示默认不收，这里 8 秒后收起 */
+function mcpToast(added, events) {
+  if (!added.length) return;
+  const who = events.find((e) => e.createdBy)?.createdBy || "AI 助手";
+  const first = added[0];
+  toast(
+    added.length === 1
+      ? `${who} 新建了一篇排期文章《${draftDisplayTitle(first.title)}》，排在 ${monthDay(first.publishAt)}`
+      : `${who} 新建了 ${added.length} 篇排期文章`,
+    {
+      action: {
+        label: "查看",
+        run: () => {
+          if (added.length === 1) return openDraft(first.id);
+          page = "calendar";
+          resetCalendarView();
+          render();
+        },
+      },
+      autoHide: 8000,
+    },
+  );
 }
 /** 切换当前账号，不改变所在页面，并回到账号范围（从总览里点开别的账号的内容时用）。 */
 async function switchAccount(id) {
@@ -5507,6 +5626,9 @@ async function installAppUpdate() {
   }
 }
 
+// AI 助手通过 MCP 写入了草稿：主进程推过来，页面把新草稿并进列表
+if (typeof window.desk?.mcpChange === "function")
+  window.desk.mcpChange((e) => onMcpChange(e));
 state = await api("load");
 ensureAccount();
 current = state.documents.find((d) => sameAccount(d.account, account));

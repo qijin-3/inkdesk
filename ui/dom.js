@@ -15,8 +15,9 @@ let toastTimer = 0;
 /**
  * 轻提示：窗口底部居中，几秒后消失。
  * @param {string} t 文案
- * @param {{ sticky?: boolean, action?: { label: string, run: () => void } }} [opts]
- *   sticky 时不自动消失（拖拽悬停用）；带 action 时不自动消失，点按钮后收起并执行
+ * @param {{ sticky?: boolean, action?: { label: string, run: () => void }, autoHide?: number }} [opts]
+ *   sticky 时不自动消失（拖拽悬停用）；带 action 时不自动消失，点按钮后收起并执行，
+ *   除非给了 autoHide（毫秒）。计时共用一个定时器：后一条出现，前一条的计时就作废
  */
 export function toast(t, opts) {
   const el = $("#toast");
@@ -36,8 +37,9 @@ export function toast(t, opts) {
     el.append(b);
   }
   el.classList.add("show");
-  if (opts?.sticky || action) return;
-  toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+  if (opts?.sticky) return;
+  const ms = opts?.autoHide ?? (action ? 0 : 3800);
+  if (ms > 0) toastTimer = setTimeout(() => el.classList.remove("show"), ms);
 }
 /**
  * 失败提示：兜底文案写清「哪件事失败」，后面只接应用自己写的报错（见 userReason）。

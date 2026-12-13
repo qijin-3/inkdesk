@@ -329,21 +329,22 @@ const PNG = Buffer.from(
       ["全部配图", "乙稿"].sort(),
     );
 
-    // 7. 已发布预览不改范围：返回后还在全部账号的仪表盘
+    // 7. 已发布预览不改范围：总览不放已发布的列表，从全部账号的日历打开别的账号的已发布；
+    //    返回后还在全部账号的日历
     await all.click();
-    await w.locator('[data-page="dashboard"]').click();
-    await w.locator(".ov-page").waitFor();
+    await w.locator('[data-page="calendar"]').click();
+    await w.locator(".cal-page").waitFor();
     await w
-      .locator(".ov-row[data-cal-published]")
+      .locator(".cal-chip[data-cal-published]")
       .filter({ hasText: "甲旧文" })
       .click();
     await w.locator("#layout").waitFor();
     assert.equal(await all.getAttribute("aria-pressed"), "true");
     await w.locator("#layout").click();
-    await w.locator(".ov-page").waitFor();
+    await w.locator(".cal-page").waitFor();
     assert.equal(await all.getAttribute("aria-pressed"), "true");
     assert.equal(
-      await w.locator('[data-page="dashboard"].chosen').count(),
+      await w.locator('[data-page="calendar"].chosen').count(),
       1,
     );
     assert.deepEqual(errors, []);

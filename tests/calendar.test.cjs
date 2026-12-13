@@ -124,10 +124,8 @@ test("overviewModel 按账号统计，逾期排最前", () => {
     o.upcoming.map((x) => x.id + (x.overdue ? "(逾期)" : "")),
     ["d2(逾期)", "d5", "d1"],
   );
-  assert.deepEqual(
-    o.recent.map((x) => x.path),
-    ["A/03_Archive/a3.md", "A/03_Archive/a1.md", "B/03_Archive/b1.md"],
-  );
+  // 总览不放已发布的列表，模型里也就不算它
+  assert.deepEqual(Object.keys(o).sort(), ["accounts", "upcoming"]);
 });
 
 test("overviewModel 时间窗：7 天含第 7 天，14 天含第 14 天", () => {
@@ -146,30 +144,6 @@ test("overviewModel 时间窗：7 天含第 7 天，14 天含第 14 天", () => 
   );
   assert.equal(o.accounts[0].upcoming, 1);
   assert.deepEqual(o.upcoming.map((x) => x.id), ["d0", "d1", "d2"]);
-});
-
-test("overviewModel 最近发布最多 9 篇且不晚于今天", () => {
-  const metrics = Array.from({ length: 12 }, (_, i) => ({
-    标题: "t" + i,
-    账号: "A",
-    日期: "2026-11-" + String(i + 20).padStart(2, "0"),
-    path: "A/03_Archive/t" + i + ".md",
-  }));
-  metrics.push({
-    标题: "未来",
-    账号: "A",
-    日期: "2026-12-06",
-    path: "A/03_Archive/f.md",
-  });
-  const o = overviewModel(
-    { accounts: [], metrics, documents: [] },
-    { today: TODAY },
-  );
-  assert.equal(o.recent.length, 9);
-  // t11 的日期是 2026-11-31（11 月没有 31 日），应当被过滤
-  assert.equal(o.recent[0].path, "A/03_Archive/t10.md");
-  assert.ok(!o.recent.some((x) => x.path.endsWith("t11.md")));
-  assert.ok(o.recent.every((x) => x.date <= TODAY));
 });
 
 test("publishDefaults：默认日期总是今天，计划日期不当默认值；同步分组按配置", () => {

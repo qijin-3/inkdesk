@@ -41,6 +41,9 @@ const API_CHANNELS = [
   "project-toggle",
   "copy",
   "metrics",
+  "mcp-status",
+  "mcp-enable",
+  "mcp-rotate-token",
   "agent",
   "agent-usage",
   "agent-models",
@@ -325,6 +328,12 @@ async function invoke(core, name, data) {
       core.store.archives = result.archives;
       return result.metrics;
     }
+    case "mcp-status":
+      return core.mcpStatus();
+    case "mcp-enable":
+      return core.mcpEnable(data);
+    case "mcp-rotate-token":
+      return core.mcpRotateToken();
     case "cancel":
       core.cancelAgent(data?.conversationId || data?.conversation_id || "default");
       return true;

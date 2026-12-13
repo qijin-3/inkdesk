@@ -6,6 +6,29 @@
 
   const agentListeners = new Set();
   let agentSource = null;
+  const mcpListeners = new Set();
+  let mcpSource = null;
+
+  /** MCP 写入通知的 SSE 连接；断了两秒后再连。 */
+  function ensureMcpStream() {
+    if (mcpSource) return;
+    mcpSource = new EventSource("/api/events/mcp");
+    mcpSource.onmessage = (e) => {
+      let msg = e.data;
+      try {
+        msg = JSON.parse(e.data);
+      } catch {
+        /* 不是 JSON 就不处理 */
+      }
+      if (msg && typeof msg === "object")
+        for (const fn of mcpListeners) fn(msg);
+    };
+    mcpSource.onerror = () => {
+      mcpSource?.close();
+      mcpSource = null;
+      setTimeout(ensureMcpStream, 2000);
+    };
+  }
 
   /**
    * 建立 Agent 进度 SSE 连接。
@@ -94,6 +117,11 @@
       };
       agentListeners.add(wrap);
       return () => agentListeners.delete(wrap);
+    },
+    mcpChange(fn) {
+      ensureMcpStream();
+      mcpListeners.add(fn);
+      return () => mcpListeners.delete(fn);
     },
   };
 

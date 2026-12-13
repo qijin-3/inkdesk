@@ -221,14 +221,7 @@ var require_calendar = __commonJS({
       upcoming.sort(
         (x, y) => (x.overdue ? 0 : 1) - (y.overdue ? 0 : 1) || x.date.localeCompare(y.date)
       );
-      const recent = [];
-      for (const r of st.metrics || []) {
-        const date = validDate2(r["\u65E5\u671F"]);
-        if (!date || date > today) continue;
-        recent.push({ path: r.path, title: r["\u6807\u9898"], account: r["\u8D26\u53F7"], date });
-      }
-      recent.sort((x, y) => y.date.localeCompare(x.date));
-      return { accounts, upcoming, recent: recent.slice(0, 9) };
+      return { accounts, upcoming };
     }
     function publishDefaults(doc3, groups, today) {
       const group = typeof doc3?.group === "string" ? doc3.group.trim() : "";
@@ -357,8 +350,9 @@ function toast(t, opts) {
     el.append(b);
   }
   el.classList.add("show");
-  if (opts?.sticky || action) return;
-  toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+  if (opts?.sticky) return;
+  const ms = opts?.autoHide ?? (action ? 0 : 3800);
+  if (ms > 0) toastTimer = setTimeout(() => el.classList.remove("show"), ms);
 }
 function toastError(e, fallback, opts) {
   const reason = userReason(e);
@@ -31603,7 +31597,8 @@ function settingsHtml(tab2, st, accounts) {
     { id: "agents", title: "\u6A21\u578B" },
     { id: "accounts", title: "\u8D26\u53F7" },
     { id: "groups", title: "\u5206\u7EC4" },
-    { id: "skills", title: "\u6280\u80FD" }
+    { id: "skills", title: "\u6280\u80FD" },
+    { id: "mcp", title: "MCP" }
   ];
   const update = st._update;
   const updateNotes = String(update?.notes || "").trim();
@@ -31651,10 +31646,362 @@ function settingsHtml(tab2, st, accounts) {
       `<p class="settings-empty">\u8FD8\u6CA1\u6709\u5206\u7EC4\u3002\u65B0\u5EFA\u540E\u5373\u53EF\u5728\u6587\u7AE0\u4E2D\u9009\u7528\uFF0C\u5E76\u4E3A\u6BCF\u4E2A\u5206\u7EC4\u8BBE\u7F6E\u9ED8\u8BA4\u540C\u6B65\u8DEF\u5F84\u3002</p>`
     ))
   });
-  const body = tab2 === "config" ? configBody : tab2 === "agents" ? agentsBody : tab2 === "accounts" ? accountsBody : tab2 === "skills" ? `<div id="skills-settings-root"></div>` : groupsBody;
+  const body = tab2 === "config" ? configBody : tab2 === "agents" ? agentsBody : tab2 === "accounts" ? accountsBody : tab2 === "skills" ? `<div id="skills-settings-root"></div>` : tab2 === "mcp" ? `<div id="mcp-settings-root"></div>` : groupsBody;
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BBE\u7F6E</h1></div></header><section class="dashboard settings"><nav class="settings-tabs" role="tablist">${tabs.map(
     (t) => `<button type="button" role="tab" data-settings-tab="${t.id}" aria-selected="${tab2 === t.id}" class="${tab2 === t.id ? "active" : ""}">${t.title}</button>`
   ).join("")}</nav><div class="settings-body">${body}</div></section>`;
+}
+
+// ui/dialog.js
+function promptText(title, opts = {}) {
+  return new Promise((resolve) => {
+    $("#text-prompt-modal")?.remove();
+    const m = document.createElement("div");
+    m.id = "text-prompt-modal";
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog" style="width:min(420px,92vw)"><h2>${esc2(title)}</h2><input id="text-prompt-input" type="text" value="${esc2(opts.value || "")}" placeholder="${esc2(opts.placeholder || "")}" autocomplete="off"><div class="row"><button type="button" id="text-prompt-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="text-prompt-ok">${esc2(opts.okLabel || "\u786E\u5B9A")}</button></div></div>`;
+    document.body.append(m);
+    const input = $("#text-prompt-input");
+    const done = (value) => {
+      m.remove();
+      resolve(value);
+    };
+    $("#text-prompt-cancel").onclick = () => done(null);
+    m.addEventListener("click", (e) => {
+      if (e.target === m) done(null);
+    });
+    const submit = () => {
+      const v = input.value.trim();
+      done(v || null);
+    };
+    $("#text-prompt-ok").onclick = submit;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  });
+}
+function askCreateAccount() {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u65B0\u5EFA\u8D26\u53F7</h2><label class="account-create-field">\u8D26\u53F7\u540D\u79F0<input id="ask-account-name" type="text" value="" placeholder="\u4F8B\u5982\uFF1A\u91D1\u5947_AI" autocomplete="off"></label><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-account-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-account-ok">\u521B\u5EFA</button></div></div>`;
+    document.body.append(m);
+    const input = $("#ask-account-name");
+    input?.focus();
+    const syncCards = () => {
+      m.querySelectorAll(".account-mode-card").forEach((card) => {
+        const on = card.querySelector("input")?.checked;
+        card.classList.toggle("is-selected", !!on);
+      });
+    };
+    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
+      r.addEventListener("change", syncCards);
+    });
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#ask-account-cancel").onclick = () => done(null);
+    const submit = () => {
+      const name = input.value.trim();
+      if (!name) return;
+      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
+      done({ name, mode });
+    };
+    $("#ask-account-ok").onclick = submit;
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+  });
+}
+function askAccountMode() {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u9009\u62E9\u8D26\u53F7\u6A21\u5F0F</h2><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-mode-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-mode-ok">\u7EE7\u7EED</button></div></div>`;
+    document.body.append(m);
+    const syncCards = () => {
+      m.querySelectorAll(".account-mode-card").forEach((card) => {
+        const on = card.querySelector("input")?.checked;
+        card.classList.toggle("is-selected", !!on);
+      });
+    };
+    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
+      r.addEventListener("change", syncCards);
+    });
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#ask-mode-cancel").onclick = () => done(null);
+    $("#ask-mode-ok").onclick = () => {
+      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
+      done(mode);
+    };
+    m.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+  });
+}
+function askAccount(title, accounts) {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog account-pick-dialog"><h2>${esc2(title)}</h2><div class="account-pick-list">${accounts.map(
+      (a) => `<button type="button" class="account-pick-item" data-pick-account="${esc2(a.id)}">${accountAvatarHtml(a)}<span>${esc2(a.label)}</span></button>`
+    ).join("")}</div></div>`;
+    document.body.append(m);
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    m.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick-account]");
+      if (b) return done(b.dataset.pickAccount);
+      if (e.target === m) done(null);
+    });
+    m.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    m.querySelector("[data-pick-account]")?.focus();
+  });
+}
+function askConfirm(title, message) {
+  return new Promise((resolve) => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog"><h2>${esc2(title)}</h2><p>${esc2(message)}</p><div class="row"><button type="button" id="ask-confirm-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-confirm-ok">\u786E\u5B9A</button></div></div>`;
+    document.body.append(m);
+    $("#ask-confirm-cancel").onclick = () => {
+      m.remove();
+      resolve(false);
+    };
+    $("#ask-confirm-ok").onclick = () => {
+      m.remove();
+      resolve(true);
+    };
+  });
+}
+function askPublish({ title, date, syncGroup = null }) {
+  return new Promise((resolve) => {
+    $("#publish-modal")?.remove();
+    const name = String(title || "");
+    const head = name ? `\u53D1\u5E03\u300C${esc2(name.length > 40 ? name.slice(0, 40) + "\u2026" : name)}\u300D\uFF1F` : "\u53D1\u5E03\u8FD9\u7BC7\u6587\u7AE0\uFF1F";
+    const m = document.createElement("div");
+    m.id = "publish-modal";
+    m.className = "modal";
+    m.innerHTML = `<div class="dialog publish-dialog"><h2>${head}</h2><p>\u53D1\u5E03\u540E\u6587\u7AE0\u53D8\u4E3A\u5DF2\u53D1\u5E03\uFF0C\u53EF\u968F\u65F6\u79FB\u56DE\u8349\u7A3F\u3002</p><label class="publish-date-field">\u53D1\u5E03\u65E5\u671F<input id="publish-date" type="date" value="${esc2(date)}"></label>${syncGroup ? `<p class="publish-sync-note">\u53D1\u5E03\u540E\u540C\u6B65\u5230\u5206\u7EC4\u300C${esc2(syncGroup)}\u300D\u7684\u6587\u4EF6\u5939</p>` : ""}<div class="row"><button type="button" id="publish-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="publish-ok">\u53D1\u5E03</button></div></div>`;
+    document.body.append(m);
+    const input = $("#publish-date");
+    const ok = $("#publish-ok");
+    const done = (v) => {
+      m.remove();
+      resolve(v);
+    };
+    $("#publish-cancel").onclick = () => done(null);
+    m.addEventListener("click", (e) => {
+      if (e.target === m) done(null);
+    });
+    ok.onclick = () => input.value && done({ date: input.value });
+    const sync2 = () => {
+      ok.disabled = !input.value;
+    };
+    input.addEventListener("input", sync2);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        ok.onclick();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(null);
+      }
+    });
+    sync2();
+  });
+}
+
+// ui/mcp-settings.js
+var TOOL_LABELS = {
+  list_accounts: "\u8BFB\u53D6\u8D26\u53F7",
+  list_published: "\u8BFB\u53D6\u5DF2\u53D1\u5E03\u6587\u7AE0",
+  get_article: "\u8BFB\u53D6\u6587\u7AE0\u6B63\u6587",
+  list_scheduled: "\u8BFB\u53D6\u6392\u671F\u8349\u7A3F",
+  create_scheduled_draft: "\u5199\u5165\u6392\u671F\u6587\u7AE0"
+};
+function mcpSnippets(url, token) {
+  const headers = { Authorization: "Bearer " + token };
+  const pretty = (value) => JSON.stringify(value, null, 2);
+  return [
+    {
+      id: "zcode",
+      title: "ZCode",
+      text: pretty({ mcpServers: { aster: { type: "http", url, headers } } }),
+      where: "\u5199\u8FDB ZCode \u7684 MCP \u914D\u7F6E\uFF08mcpServers \u4E00\u9879\uFF09"
+    },
+    {
+      id: "claude-code",
+      title: "Claude Code",
+      text: `claude mcp add --scope user --transport http aster ${url} --header "Authorization: Bearer ${token}"`,
+      where: "\u5728\u7EC8\u7AEF\u91CC\u6267\u884C\u4E00\u6B21\uFF0C\u4E4B\u540E\u6240\u6709\u9879\u76EE\u90FD\u80FD\u7528"
+    },
+    {
+      id: "cursor",
+      title: "Cursor",
+      text: pretty({ mcpServers: { aster: { url, headers } } }),
+      where: "\u5199\u8FDB ~/.cursor/mcp.json"
+    },
+    {
+      id: "other",
+      title: "\u5176\u5B83",
+      text: `\u4F20\u8F93\uFF1AStreamable HTTP
+\u5730\u5740\uFF1A${url}
+\u8BF7\u6C42\u5934\uFF1AAuthorization: Bearer ${token}`,
+      where: "\u4EFB\u4F55\u652F\u6301 Streamable HTTP \u7684\u52A9\u624B"
+    }
+  ];
+}
+var fmtTime = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(+d) ? String(iso) : d.toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+};
+function auditHtml(status) {
+  let body;
+  if (!status) body = `<p class="settings-hint">\u8BFB\u53D6\u4E2D\u2026</p>`;
+  else if (status.failed)
+    body = `<p class="mcp-error">\u8BFB\u53D6\u4E0D\u5230\u6700\u8FD1\u8C03\u7528\u3002<button type="button" id="mcp-retry-status">\u91CD\u65B0\u8BFB\u53D6</button></p>`;
+  else if (!status.audit.length)
+    body = `<p class="settings-empty">\u8FD8\u6CA1\u6709\u8C03\u7528\u3002\u63A5\u597D\u52A9\u624B\u540E\uFF0C\u5B83\u6BCF\u6B21\u8BFB\u53D6\u6216\u5199\u5165\u90FD\u4F1A\u8BB0\u5728\u8FD9\u91CC\u3002</p>`;
+  else
+    body = `<ul class="mcp-audit">` + status.audit.map(
+      (r) => `<li><time>${esc2(fmtTime(r.at))}</time><span>${esc2(r.client)}</span><span>${esc2(TOOL_LABELS[r.tool] || r.tool)}${r.title ? `\u300A${esc2(r.title)}\u300B` : ""}</span><span class="${r.ok ? "" : "mcp-failed"}">${r.ok ? "\u6210\u529F" : "\u5931\u8D25"}</span></li>`
+    ).join("") + `</ul>`;
+  return `<div class="mcp-audit-block"><span class="settings-field-label">\u6700\u8FD1\u8C03\u7528</span>${body}</div>`;
+}
+function snippetHtml(url, token) {
+  const list2 = mcpSnippets(url, token);
+  return `<div class="mcp-snippet-bar"><div class="mcp-snippet-tabs" role="group" aria-label="\u9009\u62E9\u52A9\u624B">` + list2.map(
+    (s, i) => `<button type="button" data-mcp-snippet="${s.id}" aria-pressed="${i === 0}">${s.title}</button>`
+  ).join("") + `</div><span class="spacer"></span><button type="button" id="mcp-copy-snippet">${I.copy()} \u590D\u5236\u914D\u7F6E</button><button type="button" class="ghost" id="mcp-rotate-token">\u66F4\u6362\u4EE4\u724C</button></div><p class="settings-hint" id="mcp-snippet-where">${esc2(list2[0].where)}</p><pre class="mcp-snippet" id="mcp-snippet-text">${esc2(list2[0].text)}</pre>`;
+}
+function mcpSettingsHtml(st, status) {
+  const mcp = st.mcp || {};
+  const on = mcp.enabled === true;
+  const port = status?.port ?? mcp.port;
+  const url = `http://127.0.0.1:${port}/mcp`;
+  const token = status?.token ?? mcp.token ?? "";
+  const body = !on ? "" : (status && !status.failed && !status.running ? `<p class="mcp-error">\u672C\u673A\u8FDE\u63A5\u6CA1\u6253\u5F00\uFF1A${esc2(status.error || "\u539F\u56E0\u6CA1\u6709\u67E5\u51FA\u6765\u3002\u91CD\u542F Aster* \u540E\u70B9\u300C\u91CD\u65B0\u6253\u5F00\u300D\u3002")}<button type="button" id="mcp-retry">\u91CD\u65B0\u6253\u5F00</button></p>` : "") + (status && !status.failed && status.port !== status.defaultPort ? `<p class="settings-hint">\u5E38\u7528\u7684 ${esc2(String(status.defaultPort))} \u7AEF\u53E3\u88AB\u522B\u7684\u7A0B\u5E8F\u5360\u7528\uFF0C\u73B0\u5728\u7528\u7684\u662F ${status.port}\u3002</p>` : "") + settingsField(
+    "\u5730\u5740",
+    `<span class="settings-path-row"><input id="mcp-url" value="${esc2(url)}" readonly aria-label="\u672C\u673A\u8FDE\u63A5\u5730\u5740"><button type="button" id="mcp-copy-url">${I.copy()} \u590D\u5236\u5730\u5740</button></span>`
+  ) + settingsField("\u63A5\u5165\u65B9\u6CD5", snippetHtml(url, token)) + auditHtml(status);
+  return settingsSection({
+    control: settingsPanel(
+      `<div class="mcp-head"><label class="agent-switch"><input type="checkbox" role="switch" id="mcp-enable"${on ? " checked" : ""} aria-label="\u672C\u673A\u8FDE\u63A5"><span class="agent-switch-track" aria-hidden="true"></span></label><div><strong>\u672C\u673A\u8FDE\u63A5</strong><p class="settings-hint">MCP \u662F AI \u52A9\u624B\u8FDE\u63A5\u8FD9\u5F20\u5199\u4F5C\u53F0\u7684\u901A\u9053\u3002\u6253\u5F00\u540E\uFF0C\u8FD9\u53F0\u7535\u8111\u4E0A\u7684\u52A9\u624B\uFF08ZCode\u3001Claude Code\u3001Cursor\uFF09\u53EF\u4EE5\u8BFB\u53D6\u5404\u8D26\u53F7\u7684\u5DF2\u53D1\u5E03\u6587\u7AE0\u548C\u6570\u636E\uFF0C\u628A\u5199\u597D\u7684\u6587\u7AE0\u6392\u8FDB\u65E5\u5386\u3002\u6392\u8FDB\u53BB\u7684\u53EA\u662F\u8349\u7A3F\uFF0C\u53D1\u5E03\u4ECD\u7136\u8981\u4F60\u786E\u8BA4\u3002</p></div></div>` + body
+    )
+  });
+}
+function mountMcpSettings(root2, deps) {
+  const { api: api2, state: state2, apply: apply2 } = deps;
+  const paint = (status) => {
+    root2.innerHTML = mcpSettingsHtml(state2(), status);
+    bind2(status);
+  };
+  const load = () => api2("mcp-status").then(paint, () => paint({ failed: true }));
+  const copy2 = (text, message) => api2("copy", { text }).then(
+    () => toast(message),
+    (e) => toastError(e, "\u590D\u5236\u5931\u8D25")
+  );
+  const bind2 = (status) => {
+    const toggle = $("#mcp-enable", root2);
+    if (toggle)
+      toggle.onchange = async () => {
+        const on = toggle.checked;
+        toggle.disabled = true;
+        try {
+          await apply2(await api2("mcp-enable", { enabled: on }));
+          if (!on || (await api2("mcp-status")).running)
+            toast(on ? "\u5DF2\u6253\u5F00\u672C\u673A\u8FDE\u63A5" : "\u5DF2\u5173\u95ED\u672C\u673A\u8FDE\u63A5");
+        } catch (e) {
+          toggle.checked = !on;
+          toggle.disabled = false;
+          toastError(e, on ? "\u672C\u673A\u8FDE\u63A5\u6CA1\u6709\u6253\u5F00" : "\u672C\u673A\u8FDE\u63A5\u6CA1\u6709\u5173\u4E0A");
+        }
+      };
+    const click = (sel, run3) => {
+      const b = $(sel, root2);
+      if (b) b.onclick = () => run3(b);
+    };
+    click(
+      "#mcp-copy-url",
+      () => copy2($("#mcp-url", root2).value, "\u5DF2\u590D\u5236\u5730\u5740")
+    );
+    click(
+      "#mcp-copy-snippet",
+      () => copy2($("#mcp-snippet-text", root2).textContent, "\u5DF2\u590D\u5236\u914D\u7F6E")
+    );
+    click(
+      "#mcp-retry",
+      () => api2("mcp-enable", { enabled: true }).then(apply2).then(() => api2("mcp-status")).then((s) => s.running && toast("\u5DF2\u91CD\u65B0\u6253\u5F00\u672C\u673A\u8FDE\u63A5")).catch((e) => toastError(e, "\u672C\u673A\u8FDE\u63A5\u6CA1\u6709\u6253\u5F00"))
+    );
+    click("#mcp-retry-status", load);
+    click("#mcp-rotate-token", async () => {
+      if (!await askConfirm(
+        "\u66F4\u6362\u8BBF\u95EE\u4EE4\u724C",
+        "\u5DF2\u7ECF\u63A5\u597D\u7684\u52A9\u624B\u4F1A\u8FDE\u4E0D\u4E0A\uFF0C\u8981\u7528\u65B0\u7684\u914D\u7F6E\u91CD\u65B0\u63A5\u4E00\u6B21\u3002"
+      ))
+        return;
+      try {
+        await apply2(await api2("mcp-rotate-token"));
+        toast("\u5DF2\u66F4\u6362\u4EE4\u724C\uFF0C\u8BF7\u628A\u65B0\u7684\u914D\u7F6E\u91CD\u65B0\u8D34\u7ED9\u52A9\u624B");
+      } catch (e) {
+        toastError(e, "\u4EE4\u724C\u6CA1\u6709\u6362\u4E0A");
+      }
+    });
+    $$("[data-mcp-snippet]", root2).forEach((b) => {
+      b.onclick = () => {
+        const s = mcpSnippets(
+          $("#mcp-url", root2).value,
+          status?.token ?? state2().mcp?.token ?? ""
+        ).find((x) => x.id === b.dataset.mcpSnippet);
+        $("#mcp-snippet-text", root2).textContent = s.text;
+        $("#mcp-snippet-where", root2).textContent = s.where;
+        $$("[data-mcp-snippet]", root2).forEach(
+          (x) => x.setAttribute("aria-pressed", String(x === b))
+        );
+      };
+    });
+  };
+  paint(null);
+  load();
 }
 
 // ui/popover.js
@@ -31927,28 +32274,25 @@ function accountCardHtml(a) {
   ].filter(Boolean).join(" \xB7 ");
   return `<button type="button" class="ov-account" data-cal-account="${esc2(a.id)}"><span class="ov-account-top"><span class="ov-account-avatar">${accountAvatarHtml(a)}</span><span class="ov-account-name">${esc2(a.label)}<em class="ov-mode">${esc2(accountModeLabel(a.mode))}</em></span>${I.chevronRight({ size: 16, className: "ov-go" })}</span><span class="ov-stats"><span><small>\u8349\u7A3F</small><strong>${a.drafts}</strong></span><span><small>\u672C\u6708\u5DF2\u53D1\u5E03</small><strong>${a.monthPublished}</strong></span><span><small>7 \u5929\u5185\u8BA1\u5212</small><strong>${a.upcoming}</strong></span></span><span class="ov-foot">${foot}</span></button>`;
 }
-function rowHtml(r, kind, accounts) {
-  const attr = kind === "draft" ? `data-cal-draft="${esc2(r.id)}"` : `data-cal-published="${esc2(r.path)}"`;
-  return `<button type="button" class="ov-row" ${attr}><span class="ov-date">${Number(r.date.slice(5, 7))}/${r.date.slice(8, 10)}</span><span class="ov-weekday">\u5468${import_calendar4.WEEKDAYS[(0, import_calendar4.weekdayIndex)(r.date)]}</span>${avatar2(accounts, r.account, "cal-avatar")}<span class="ov-title">${esc2(r.title)}</span>${r.overdue ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
+function rowHtml(r, accounts) {
+  return `<button type="button" class="ov-row" data-cal-draft="${esc2(r.id)}"><span class="ov-date">${Number(r.date.slice(5, 7))}/${r.date.slice(8, 10)}</span><span class="ov-weekday">\u5468${import_calendar4.WEEKDAYS[(0, import_calendar4.weekdayIndex)(r.date)]}</span>${avatar2(accounts, r.account, "cal-avatar")}<span class="ov-title">${esc2(r.title)}</span>${r.overdue ? '<em class="cal-late">\u903E\u671F</em>' : ""}</button>`;
 }
 function overviewHtml(model, accounts) {
   const header = `<header><div class="header-lead"><h1 class="dashboard-tagline">\u8BA9\u6BCF\u4E00\u6B21\u8868\u8FBE\uFF0C\u90FD\u6709\u56DE\u54CD\u3002</h1></div><div class="header-actions"><button type="button" id="refresh-dashboard" class="ghost icon-btn" title="\u4ECE\u78C1\u76D8\u540C\u6B65\u672C\u5730\u6570\u636E" aria-label="\u5237\u65B0">${I.refresh({ size: 18 })}</button></div></header>`;
   if (!model.accounts.length)
     return `${header}<section class="dashboard ov-page"><p class="cal-empty">\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u6DFB\u52A0\u8D26\u53F7</p></section>`;
-  const upcoming = model.upcoming.length ? model.upcoming.map((r) => rowHtml(r, "draft", accounts)).join("") : '<p class="cal-empty">\u63A5\u4E0B\u6765 14 \u5929\u6CA1\u6709\u8BA1\u5212\u53D1\u5E03\u7684\u8349\u7A3F</p>';
-  const recent = model.recent.length ? model.recent.map((r) => rowHtml(r, "published", accounts)).join("") : '<p class="cal-empty">\u8FD8\u6CA1\u6709\u53D1\u5E03\u8BB0\u5F55</p>';
-  return `${header}<section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">\u63A5\u4E0B\u6765 14 \u5929<span class="cal-count">${fmtCount(model.upcoming.length)} \u7BC7\u8BA1\u5212</span><button type="button" class="ghost" data-cal-board>\u67E5\u770B\u6392\u671F\u770B\u677F</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">\u6700\u8FD1\u53D1\u5E03</h3>${recent}</div></div></section>`;
+  const upcoming = model.upcoming.length ? model.upcoming.map((r) => rowHtml(r, accounts)).join("") : '<p class="cal-empty">\u63A5\u4E0B\u6765 14 \u5929\u6CA1\u6709\u8BA1\u5212\u53D1\u5E03\u7684\u8349\u7A3F</p>';
+  return `${header}<section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-lists"><div class="ov-list"><h3 class="ov-list-head">\u63A5\u4E0B\u6765 14 \u5929<span class="cal-count">${fmtCount(model.upcoming.length)} \u7BC7\u8BA1\u5212</span><button type="button" class="ghost" data-cal-board>\u67E5\u770B\u6392\u671F\u770B\u677F</button></h3>${upcoming}</div></div></section>`;
 }
 function bindOverview(root2, on) {
   root2.onclick = (e) => {
     const el = e.target.closest(
-      "[data-cal-account], [data-cal-draft], [data-cal-published], [data-cal-board]"
+      "[data-cal-account], [data-cal-draft], [data-cal-board]"
     );
     if (!el) return;
     if (el.hasAttribute("data-cal-account")) return on.account(el.dataset.calAccount);
     if (el.hasAttribute("data-cal-board")) return on.board();
-    if (el.hasAttribute("data-cal-draft")) return on.openDraft(el.dataset.calDraft);
-    on.openPublished(el.dataset.calPublished);
+    on.openDraft(el.dataset.calDraft);
   };
 }
 
@@ -31986,199 +32330,6 @@ function sidebarDrafts(docs, { scope, account: account2 }) {
   return list2.sort(
     (a, b) => String(b.updated || "").localeCompare(String(a.updated || ""))
   );
-}
-
-// ui/dialog.js
-function promptText(title, opts = {}) {
-  return new Promise((resolve) => {
-    $("#text-prompt-modal")?.remove();
-    const m = document.createElement("div");
-    m.id = "text-prompt-modal";
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog" style="width:min(420px,92vw)"><h2>${esc2(title)}</h2><input id="text-prompt-input" type="text" value="${esc2(opts.value || "")}" placeholder="${esc2(opts.placeholder || "")}" autocomplete="off"><div class="row"><button type="button" id="text-prompt-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="text-prompt-ok">${esc2(opts.okLabel || "\u786E\u5B9A")}</button></div></div>`;
-    document.body.append(m);
-    const input = $("#text-prompt-input");
-    const done = (value) => {
-      m.remove();
-      resolve(value);
-    };
-    $("#text-prompt-cancel").onclick = () => done(null);
-    m.addEventListener("click", (e) => {
-      if (e.target === m) done(null);
-    });
-    const submit = () => {
-      const v = input.value.trim();
-      done(v || null);
-    };
-    $("#text-prompt-ok").onclick = submit;
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submit();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-    requestAnimationFrame(() => {
-      input.focus();
-      input.select();
-    });
-  });
-}
-function askCreateAccount() {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u65B0\u5EFA\u8D26\u53F7</h2><label class="account-create-field">\u8D26\u53F7\u540D\u79F0<input id="ask-account-name" type="text" value="" placeholder="\u4F8B\u5982\uFF1A\u91D1\u5947_AI" autocomplete="off"></label><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-account-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-account-ok">\u521B\u5EFA</button></div></div>`;
-    document.body.append(m);
-    const input = $("#ask-account-name");
-    input?.focus();
-    const syncCards = () => {
-      m.querySelectorAll(".account-mode-card").forEach((card) => {
-        const on = card.querySelector("input")?.checked;
-        card.classList.toggle("is-selected", !!on);
-      });
-    };
-    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
-      r.addEventListener("change", syncCards);
-    });
-    const done = (v) => {
-      m.remove();
-      resolve(v);
-    };
-    $("#ask-account-cancel").onclick = () => done(null);
-    const submit = () => {
-      const name = input.value.trim();
-      if (!name) return;
-      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
-      done({ name, mode });
-    };
-    $("#ask-account-ok").onclick = submit;
-    input?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submit();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-  });
-}
-function askAccountMode() {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog account-create-dialog"><h2>\u9009\u62E9\u8D26\u53F7\u6A21\u5F0F</h2><div class="account-mode-label">\u8D26\u53F7\u6A21\u5F0F</div><div class="account-mode-cards" role="radiogroup" aria-label="\u8D26\u53F7\u6A21\u5F0F"><label class="account-mode-card is-selected"><input type="radio" name="account-mode" value="xhs" checked><img class="account-mode-card-img" src="assets/mode-xhs.png" alt="" draggable="false"><strong>\u5C0F\u7EA2\u4E66</strong></label><label class="account-mode-card"><input type="radio" name="account-mode" value="x"><img class="account-mode-card-img" src="assets/mode-x.png" alt="" draggable="false"><strong>X</strong></label></div><div class="row"><button type="button" id="ask-mode-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-mode-ok">\u7EE7\u7EED</button></div></div>`;
-    document.body.append(m);
-    const syncCards = () => {
-      m.querySelectorAll(".account-mode-card").forEach((card) => {
-        const on = card.querySelector("input")?.checked;
-        card.classList.toggle("is-selected", !!on);
-      });
-    };
-    m.querySelectorAll('input[name="account-mode"]').forEach((r) => {
-      r.addEventListener("change", syncCards);
-    });
-    const done = (v) => {
-      m.remove();
-      resolve(v);
-    };
-    $("#ask-mode-cancel").onclick = () => done(null);
-    $("#ask-mode-ok").onclick = () => {
-      const mode = m.querySelector('input[name="account-mode"]:checked')?.value === "x" ? "x" : "xhs";
-      done(mode);
-    };
-    m.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-  });
-}
-function askAccount(title, accounts) {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog account-pick-dialog"><h2>${esc2(title)}</h2><div class="account-pick-list">${accounts.map(
-      (a) => `<button type="button" class="account-pick-item" data-pick-account="${esc2(a.id)}">${accountAvatarHtml(a)}<span>${esc2(a.label)}</span></button>`
-    ).join("")}</div></div>`;
-    document.body.append(m);
-    const done = (v) => {
-      m.remove();
-      resolve(v);
-    };
-    m.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-pick-account]");
-      if (b) return done(b.dataset.pickAccount);
-      if (e.target === m) done(null);
-    });
-    m.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-    m.querySelector("[data-pick-account]")?.focus();
-  });
-}
-function askConfirm(title, message) {
-  return new Promise((resolve) => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog"><h2>${esc2(title)}</h2><p>${esc2(message)}</p><div class="row"><button type="button" id="ask-confirm-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="ask-confirm-ok">\u786E\u5B9A</button></div></div>`;
-    document.body.append(m);
-    $("#ask-confirm-cancel").onclick = () => {
-      m.remove();
-      resolve(false);
-    };
-    $("#ask-confirm-ok").onclick = () => {
-      m.remove();
-      resolve(true);
-    };
-  });
-}
-function askPublish({ title, date, syncGroup = null }) {
-  return new Promise((resolve) => {
-    $("#publish-modal")?.remove();
-    const name = String(title || "");
-    const head = name ? `\u53D1\u5E03\u300C${esc2(name.length > 40 ? name.slice(0, 40) + "\u2026" : name)}\u300D\uFF1F` : "\u53D1\u5E03\u8FD9\u7BC7\u6587\u7AE0\uFF1F";
-    const m = document.createElement("div");
-    m.id = "publish-modal";
-    m.className = "modal";
-    m.innerHTML = `<div class="dialog publish-dialog"><h2>${head}</h2><p>\u53D1\u5E03\u540E\u6587\u7AE0\u53D8\u4E3A\u5DF2\u53D1\u5E03\uFF0C\u53EF\u968F\u65F6\u79FB\u56DE\u8349\u7A3F\u3002</p><label class="publish-date-field">\u53D1\u5E03\u65E5\u671F<input id="publish-date" type="date" value="${esc2(date)}"></label>${syncGroup ? `<p class="publish-sync-note">\u53D1\u5E03\u540E\u540C\u6B65\u5230\u5206\u7EC4\u300C${esc2(syncGroup)}\u300D\u7684\u6587\u4EF6\u5939</p>` : ""}<div class="row"><button type="button" id="publish-cancel">\u53D6\u6D88</button><button type="button" class="primary" id="publish-ok">\u53D1\u5E03</button></div></div>`;
-    document.body.append(m);
-    const input = $("#publish-date");
-    const ok = $("#publish-ok");
-    const done = (v) => {
-      m.remove();
-      resolve(v);
-    };
-    $("#publish-cancel").onclick = () => done(null);
-    m.addEventListener("click", (e) => {
-      if (e.target === m) done(null);
-    });
-    ok.onclick = () => input.value && done({ date: input.value });
-    const sync2 = () => {
-      ok.disabled = !input.value;
-    };
-    input.addEventListener("input", sync2);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        ok.onclick();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        done(null);
-      }
-    });
-    sync2();
-  });
 }
 
 // store/doc-store.js
@@ -34042,7 +34193,9 @@ function sync() {
     editorHTML = html2;
   }
 }
+var renderSeq = 0;
 function render2() {
+  renderSeq++;
   saveProfileEditor = null;
   if (!pending || pending.doc !== current?.id) {
     reviewMode = false;
@@ -35142,7 +35295,7 @@ function renderWriteInner() {
   unmountAster = null;
   const previewBtn = isXAccount() ? "" : `<button id="layout">\u9884\u89C8</button>`;
   const titlePlaceholder = isXAccount() ? "\u5E16\u6587\u9996\u53E5\uFF0C\u65B9\u4FBF\u68C0\u7D22" : "\u7ED9\u8FD9\u4E2A\u60F3\u6CD5\u8D77\u4E2A\u540D\u5B57";
-  const bylineMeta = (/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN");
+  const bylineMeta = (current.createdBy ? `<span class="byline-origin" title="AI \u52A9\u624B\u901A\u8FC7 MCP \u6392\u8FDB\u6765\u7684\u6587\u7AE0\uFF0C\u53D1\u5E03\u524D\u770B\u4E00\u773C">\u6765\u81EA ${esc2(current.createdBy)}</span> \xB7 ` : "") + (/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN");
   $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="\u52A0\u7C97">${I.bold()}</button><button data-fmt="italic" title="\u659C\u4F53">${I.italic()}</button><button data-fmt="heading1" title="\u4E00\u7EA7\u6807\u9898">${I.h1()}</button><button data-fmt="heading" title="\u4E8C\u7EA7\u6807\u9898">${I.h2()}</button><button data-fmt="bulletList" title="\u5217\u8868">${I.list()}</button><button data-fmt="blockquote" title="\u5F15\u7528">${I.quote()}</button><button id="image" title="\u63D2\u5165\u56FE\u7247">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="\u6587\u7AE0\u5206\u7EC4" title="\u5206\u7EC4\u5F71\u54CD\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="\u5BA1\u9605" aria-haspopup="true" aria-expanded="false">${I.eye()} \u5BA1\u9605</button><div class="selection-bar" hidden><span id="selection-label">\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572</span><button id="tag-selection">${I.tags()} \u5F15\u7528\u9009\u6BB5</button></div></div><button id="focus" title="\u4E13\u6CE8">${I.focus()} \u4E13\u6CE8</button><button id="article-materials" title="\u672C\u6587\u7D20\u6750">${I.library()} \u7D20\u6750</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">\u5BA1\u9605\u4E2D</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">\u5168\u90E8\u63A5\u53D7</button><button type="button" data-inline="reject-all">\u5168\u90E8\u62D2\u7EDD</button><button type="button" data-inline="finish" class="primary">\u5B8C\u6210</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc2(titlePlaceholder)}" aria-label="\u6807\u9898" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
   syncAsterFace();
@@ -36320,8 +36473,7 @@ function renderDashboardInner() {
         page = "calendar";
         render2();
       },
-      openDraft,
-      openPublished: (rel) => openPublishedAnywhere(rel, "dashboard")
+      openDraft
     });
     $("#refresh-dashboard").onclick = () => refreshDashboardData();
     return;
@@ -37184,7 +37336,7 @@ async function renderAgentDetail() {
   await fillAgentCard(p);
 }
 function renderSettings() {
-  if (settingsTab !== "config" && settingsTab !== "agents" && settingsTab !== "accounts" && settingsTab !== "groups" && settingsTab !== "skills")
+  if (settingsTab !== "config" && settingsTab !== "agents" && settingsTab !== "accounts" && settingsTab !== "groups" && settingsTab !== "skills" && settingsTab !== "mcp")
     settingsTab = "config";
   $("#main").innerHTML = settingsHtml(settingsTab, state, accountList());
   $$("[data-settings-tab]").forEach(
@@ -37206,6 +37358,13 @@ function renderSettings() {
       },
       { layout: "sections" }
     );
+  }
+  if (settingsTab === "mcp") {
+    mountMcpSettings($("#mcp-settings-root"), {
+      api,
+      state: () => state,
+      apply: applyAccountState
+    });
   }
   if (settingsTab === "agents") {
     mountAgentsSettings();
@@ -37468,6 +37627,86 @@ async function applyAccountState(result) {
   pending = null;
   await refreshDraftProjects();
   render2();
+}
+var mcpTimer = 0;
+var mcpEvents = [];
+function onMcpChange(e) {
+  if (e?.type !== "draft-created") return;
+  mcpEvents.push(e);
+  clearTimeout(mcpTimer);
+  mcpTimer = setTimeout(applyMcpChanges, 800);
+}
+var isTyping = () => {
+  const a = document.activeElement;
+  return document.hasFocus() && !!a && a !== document.body && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+};
+var lastInput = 0;
+var pointerHeld = false;
+{
+  const note = () => lastInput = Date.now();
+  for (const type of ["keydown", "wheel"])
+    document.addEventListener(type, note, { capture: true, passive: true });
+  for (const type of ["pointerdown", "pointerup", "pointercancel"])
+    document.addEventListener(
+      type,
+      (e) => {
+        pointerHeld = e.type === "pointerdown";
+        note();
+      },
+      { capture: true, passive: true }
+    );
+}
+var OPEN_OVERLAYS = ".modal, .context-menu, .float-menu, .composer-add-menu, .version-dropdown, .reference-drawer, #outline-popover";
+var quietTimer = 0;
+function renderWhenQuiet() {
+  clearInterval(quietTimer);
+  const seq = renderSeq;
+  quietTimer = setInterval(() => {
+    if (isTyping() || pointerHeld || document.querySelector(OPEN_OVERLAYS))
+      return;
+    if (document.hasFocus() && Date.now() - lastInput < 700) return;
+    clearInterval(quietTimer);
+    if (renderSeq === seq) render2();
+  }, 250);
+}
+async function applyMcpChanges() {
+  const events = mcpEvents;
+  mcpEvents = [];
+  sync();
+  await persist();
+  const known = new Set(state.documents.map((d) => d.id));
+  let added = [];
+  try {
+    added = (await api("refresh")).documents.filter((d) => !known.has(d.id));
+  } catch {
+    added = [];
+  }
+  if (added.length) {
+    state.documents.push(...added);
+    await refreshDraftProjects();
+    renderWhenQuiet();
+  }
+  mcpToast(added, events);
+}
+function mcpToast(added, events) {
+  if (!added.length) return;
+  const who = events.find((e) => e.createdBy)?.createdBy || "AI \u52A9\u624B";
+  const first2 = added[0];
+  toast(
+    added.length === 1 ? `${who} \u65B0\u5EFA\u4E86\u4E00\u7BC7\u6392\u671F\u6587\u7AE0\u300A${draftDisplayTitle(first2.title)}\u300B\uFF0C\u6392\u5728 ${(0, import_calendar5.monthDay)(first2.publishAt)}` : `${who} \u65B0\u5EFA\u4E86 ${added.length} \u7BC7\u6392\u671F\u6587\u7AE0`,
+    {
+      action: {
+        label: "\u67E5\u770B",
+        run: () => {
+          if (added.length === 1) return openDraft(first2.id);
+          page = "calendar";
+          resetCalendarView();
+          render2();
+        }
+      },
+      autoHide: 8e3
+    }
+  );
 }
 async function switchAccount(id) {
   sync();
@@ -38231,6 +38470,8 @@ async function installAppUpdate() {
     stop();
   }
 }
+if (typeof window.desk?.mcpChange === "function")
+  window.desk.mcpChange((e) => onMcpChange(e));
 state = await api("load");
 ensureAccount();
 current = state.documents.find((d) => sameAccount(d.account, account));

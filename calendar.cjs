@@ -197,7 +197,8 @@ function monthEvents(st, { scope, year, month, today }) {
 }
 
 /**
- * 总览页数据：每个账号的统计、接下来 14 天的计划、最近发布 9 篇。
+ * 全部账号的仪表盘数据：每个账号的统计、接下来 14 天的计划。
+ * 不算跨账号的已发布列表：总览页面上不放它。
  * 「第 N 天」把今天算作第 1 天。
  * @param {{ accounts?: Array<object>, metrics?: Array<Record<string, any>>, documents?: Array<object> }} st
  * @param {{ today: string }} opts
@@ -267,14 +268,7 @@ function overviewModel(st, { today }) {
     (x, y) =>
       (x.overdue ? 0 : 1) - (y.overdue ? 0 : 1) || x.date.localeCompare(y.date),
   );
-  const recent = [];
-  for (const r of st.metrics || []) {
-    const date = validDate(r["日期"]);
-    if (!date || date > today) continue;
-    recent.push({ path: r.path, title: r["标题"], account: r["账号"], date });
-  }
-  recent.sort((x, y) => y.date.localeCompare(x.date));
-  return { accounts, upcoming, recent: recent.slice(0, 9) };
+  return { accounts, upcoming };
 }
 
 /**

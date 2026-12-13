@@ -12,7 +12,7 @@ import {
 
 /**
  * 设置页骨架：标签导航 + 当前标签的内容。纯函数；标签切换与各面板的事件由调用方绑定。
- * @param {string} tab 当前标签（config / agents / accounts / groups / skills）
+ * @param {string} tab 当前标签（config / agents / accounts / groups / skills / mcp）
  * @param {object} st 应用状态
  * @param {object[]} accounts 账号列表
  */
@@ -23,6 +23,7 @@ export function settingsHtml(tab, st, accounts) {
     { id: "accounts", title: "账号" },
     { id: "groups", title: "分组" },
     { id: "skills", title: "技能" },
+    { id: "mcp", title: "MCP" },
   ];
 
   const update = st._update;
@@ -107,7 +108,9 @@ export function settingsHtml(tab, st, accounts) {
           ? accountsBody
           : tab === "skills"
             ? `<div id="skills-settings-root"></div>`
-            : groupsBody;
+            : tab === "mcp"
+              ? `<div id="mcp-settings-root"></div>`
+              : groupsBody;
 
   return `<header><div class="header-lead"><h1 class="dashboard-tagline">设置</h1></div></header><section class="dashboard settings"><nav class="settings-tabs" role="tablist">${tabs
       .map(

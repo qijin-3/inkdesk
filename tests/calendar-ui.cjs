@@ -37,7 +37,7 @@ const ymd = (d) =>
   write("Demo_AI", "02_Drafts", "未排期甲", "null");
   write("Demo_AI", "02_Drafts", "未排期乙", "null");
   write("Demo_AI", "03_Archive", "旧文", today);
-  // 很早以前的已发布：不进当月日历，只用来试「全部账号下打开别的账号的文章」
+  // 很早以前的已发布：不进当月日历
   write("Demo_B", "03_Archive", "乙的旧文", "2000-01-01");
   const env = { ...process.env, INKDESK_DATA: dir, INKDESK_VAULT: vaultRoot };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -356,8 +356,10 @@ const ymd = (d) =>
       .innerHTML();
     assert.match(card, /<small>草稿<\/small><strong>2<\/strong>/);
     assert.match(card, /<small>本月已发布<\/small><strong>2<\/strong>/);
-    assert.ok(
-      (await w.locator(".ov-list .ov-row[data-cal-published]").count()) >= 1,
+    assert.equal(
+      await w.locator(".ov-row[data-cal-published]").count(),
+      0,
+      "总览不放已发布的笔记列表",
     );
     if (shots) await w.screenshot({ path: path.join(shots, "overview-ui.png") });
     await w.locator("[data-cal-board]").click();
@@ -384,10 +386,13 @@ const ymd = (d) =>
     // 在写作页点「总览」：跳到仪表盘
     await w.locator('[data-scope="all"]').click();
     await w.locator(".ov-page").waitFor();
-    // 文章属于 Demo_B：为它切过去，但范围不变；返回后还在全部账号的仪表盘
+    // 总览不放已发布的列表：从全部账号的日历打开已发布预览，范围不变；返回后还在全部账号的日历
+    await w.locator('[data-page="calendar"]').click();
+    await w.locator(".cal-page").waitFor();
     await w
-      .locator(".ov-row[data-cal-published]")
-      .filter({ hasText: "乙的旧文" })
+      .locator(".cal-chip[data-cal-published]")
+      .filter({ hasText: "旧文" })
+      .first()
       .click();
     await w.locator("#layout").waitFor();
     assert.equal(
@@ -397,13 +402,15 @@ const ymd = (d) =>
     );
     assert.equal(await w.locator("[data-scope='all'].active").count(), 1);
     await w.locator("#layout").click();
-    await w.locator(".ov-page").waitFor();
+    await w.locator(".cal-page").waitFor();
     assert.equal(
       await w.locator("[data-scope='all'].active").count(),
       1,
       "返回后还在全部账号",
     );
     // 点账号卡：切到这个账号，显示它的仪表盘
+    await w.locator('[data-page="dashboard"]').click();
+    await w.locator(".ov-page").waitFor();
     await w.locator('.ov-account[data-cal-account="Demo_B"]').click();
     await w.locator(".stats").waitFor();
     assert.equal(await w.locator('[data-account="Demo_B"].active').count(), 1);

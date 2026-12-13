@@ -19,17 +19,15 @@ function accountCardHtml(a) {
   return `<button type="button" class="ov-account" data-cal-account="${esc(a.id)}"><span class="ov-account-top"><span class="ov-account-avatar">${accountAvatarHtml(a)}</span><span class="ov-account-name">${esc(a.label)}<em class="ov-mode">${esc(accountModeLabel(a.mode))}</em></span>${I.chevronRight({ size: 16, className: "ov-go" })}</span><span class="ov-stats"><span><small>草稿</small><strong>${a.drafts}</strong></span><span><small>本月已发布</small><strong>${a.monthPublished}</strong></span><span><small>7 天内计划</small><strong>${a.upcoming}</strong></span></span><span class="ov-foot">${foot}</span></button>`;
 }
 
-/** 列表行：计划项点开草稿，已发布点开预览 */
-function rowHtml(r, kind, accounts) {
-  const attr =
-    kind === "draft"
-      ? `data-cal-draft="${esc(r.id)}"`
-      : `data-cal-published="${esc(r.path)}"`;
-  return `<button type="button" class="ov-row" ${attr}><span class="ov-date">${Number(r.date.slice(5, 7))}/${r.date.slice(8, 10)}</span><span class="ov-weekday">周${WEEKDAYS[weekdayIndex(r.date)]}</span>${avatar(accounts, r.account, "cal-avatar")}<span class="ov-title">${esc(r.title)}</span>${r.overdue ? '<em class="cal-late">逾期</em>' : ""}</button>`;
+/** 列表行：计划项点开草稿 */
+function rowHtml(r, accounts) {
+  return `<button type="button" class="ov-row" data-cal-draft="${esc(r.id)}"><span class="ov-date">${Number(r.date.slice(5, 7))}/${r.date.slice(8, 10)}</span><span class="ov-weekday">周${WEEKDAYS[weekdayIndex(r.date)]}</span>${avatar(accounts, r.account, "cal-avatar")}<span class="ov-title">${esc(r.title)}</span>${r.overdue ? '<em class="cal-late">逾期</em>' : ""}</button>`;
 }
 
 /**
- * 全部账号的仪表盘（原总览页的内容）：仪表盘的页眉 + 账号卡 + 两张列表。纯字符串，事件在 bindOverview 绑。
+ * 全部账号的仪表盘：仪表盘的页眉 + 账号卡 + 「接下来 14 天」一张列表。
+ * 这里不放跨账号的已发布列表：已发布去各账号的仪表盘看，或看日历。
+ * 纯字符串，事件在 bindOverview 绑。
  * @param {object} model overviewModel() 的结果
  * @param {Array<object>} accounts state.accounts
  */
@@ -39,28 +37,24 @@ export function overviewHtml(model, accounts) {
   if (!model.accounts.length)
     return `${header}<section class="dashboard ov-page"><p class="cal-empty">请在设置中添加账号</p></section>`;
   const upcoming = model.upcoming.length
-    ? model.upcoming.map((r) => rowHtml(r, "draft", accounts)).join("")
+    ? model.upcoming.map((r) => rowHtml(r, accounts)).join("")
     : '<p class="cal-empty">接下来 14 天没有计划发布的草稿</p>';
-  const recent = model.recent.length
-    ? model.recent.map((r) => rowHtml(r, "published", accounts)).join("")
-    : '<p class="cal-empty">还没有发布记录</p>';
-  return `${header}<section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-two"><div class="ov-list"><h3 class="ov-list-head">接下来 14 天<span class="cal-count">${fmtCount(model.upcoming.length)} 篇计划</span><button type="button" class="ghost" data-cal-board>查看排期看板</button></h3>${upcoming}</div><div class="ov-list"><h3 class="ov-list-head">最近发布</h3>${recent}</div></div></section>`;
+  return `${header}<section class="dashboard ov-page"><div class="ov-accounts">${model.accounts.map(accountCardHtml).join("")}</div><div class="ov-lists"><div class="ov-list"><h3 class="ov-list-head">接下来 14 天<span class="cal-count">${fmtCount(model.upcoming.length)} 篇计划</span><button type="button" class="ghost" data-cal-board>查看排期看板</button></h3>${upcoming}</div></div></section>`;
 }
 
 /**
  * 绑定全部账号仪表盘上的点击。
  * @param {HTMLElement} root #main
- * @param {{ account: (id: string) => void, board: () => void, openDraft: (id: string) => void, openPublished: (rel: string) => void }} on
+ * @param {{ account: (id: string) => void, board: () => void, openDraft: (id: string) => void }} on
  */
 export function bindOverview(root, on) {
   root.onclick = (e) => {
     const el = e.target.closest(
-      "[data-cal-account], [data-cal-draft], [data-cal-published], [data-cal-board]",
+      "[data-cal-account], [data-cal-draft], [data-cal-board]",
     );
     if (!el) return;
     if (el.hasAttribute("data-cal-account")) return on.account(el.dataset.calAccount);
     if (el.hasAttribute("data-cal-board")) return on.board();
-    if (el.hasAttribute("data-cal-draft")) return on.openDraft(el.dataset.calDraft);
-    on.openPublished(el.dataset.calPublished);
+    on.openDraft(el.dataset.calDraft);
   };
 }

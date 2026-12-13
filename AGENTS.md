@@ -6,7 +6,7 @@
 
 ## 铁律（违反即打回）
 
-1. **行为冻结优先于重构**。任何改动必须先跑 `npm test`（当前 259 项），先红后绿。没有测试兜底的改动不提交。
+1. **行为冻结优先于重构**。任何改动必须先跑 `npm test`（当前 300 项），先红后绿。没有测试兜底的改动不提交。
 2. **不引入新依赖**（npm 包、框架、状态库、构建工具）。先问：stdlib / 平台原生 / 已有代码能不能做？能就不加。
 3. **不新建架构层**：不加 interface/factory/装饰器等"为未来"的抽象——除非已有 ≥2 个真实调用方。
 4. **新增依赖注入前先问**：函数读全局变量（`state/current/pending…`）改为显式传参，必须有理由（可测性、解耦），且改调用方时一次全改，别留混读。
@@ -25,7 +25,7 @@
 | `tests/*.test.cjs` | 测试 | source |
 
 任何 `ui/*`、`store/*`、`core/*` 超 <400 行必须写拆分理由；已达标基线：
-renderer 约 5.5k 行 / desk-core 100 行 / ui 最大 wechat-png.js 约 310 行 / core 最大 agents 约 660 行。
+renderer 约 5.65k 行 / desk-core 109 行 / ui 最大 wechat-png.js 约 310 行 / core 最大 agents 约 660 行。
 
 ## 界面与验收
 
@@ -44,5 +44,5 @@ renderer 约 5.5k 行 / desk-core 100 行 / ui 最大 wechat-png.js 约 310 行 
 - [ ] `npm test` 只有基线已知失败（`tests/skills.test.cjs` 符号链接项）；新增失败即停手修。
 - [ ] `npm run build`（JS + CSS）通过。
 - [ ] `node scripts/budget-check.cjs` strict 通过（棘轮制：以实测为基线，只防回潮不追理想值）。
-- [ ] 若动了 IPC：跑 `tests/ipc-channels.test.cjs`（增删 `API_CHANNELS` 必须同步 `preload.cjs` 白名单）。
+- [ ] 若动了 IPC：跑 `tests/ipc-channels.test.cjs`（增删 `API_CHANNELS` 必须同步 `preload.cjs` 白名单和 `main.cjs` 的 `passthrough` 名单，漏了运行时才报 `No handler registered`）。
 - [ ] 承诺的边界无回潮：`desk-core.cjs` 不塞逻辑、`ui/*` 不写状态、不新增依赖。

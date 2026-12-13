@@ -7,6 +7,7 @@ const { AgentUsage } = require("../agent-usage.cjs");
 const { within, scan } = require("../core.cjs");
 const defaults = require("./defaults.cjs");
 const Groups = require("./groups.cjs");
+const Mcp = require("./mcp.cjs");
 
 /**
  * 初始化应用数据目录与 Content_OS 仓库。
@@ -67,10 +68,12 @@ function init(core, options) {
         ...(loaded.wechat || {}),
       },
     };
+    core.mcp = Mcp.initRuntime(loaded.mcp);
     delete core.store.githubToken;
   } catch (e) {
     if (fs.existsSync(path.join(core.data, "workspace.json"))) throw e;
     core.store = structuredClone(defaults);
+    core.mcp = Mcp.initRuntime(null);
   }
   const root = core.resolveVaultRoot();
   if (!root)
@@ -183,6 +186,7 @@ function publicState(core) {
   const accounts = core.vault?.listAccountsWithStats?.() || [];
   return {
     ...core.store,
+    mcp: Mcp.savedConfig(core.mcp),
     followers: core.store.followers || {},
     metricDeltas: core.store.metricDeltas || {},
     backupPaths: core.store.backupPaths || {},
@@ -222,6 +226,7 @@ function save(core) {
     agentModels: core.store.agentModels || {},
     agentsEnabled: core.store.agentsEnabled || {},
     agentHttp: core.store.agentHttp || {},
+    mcp: Mcp.savedConfig(core.mcp),
     followers: core.store.followers || {},
     metricDeltas: core.store.metricDeltas || {},
     backupPaths: core.store.backupPaths || {},

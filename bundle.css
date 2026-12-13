@@ -1488,6 +1488,98 @@ body.resizing-workspace * {
   color: #333;
 }
 
+/* ===== /styles/mcp-settings.css ===== */
+/* 设置 → MCP：本机连接 */
+.mcp-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.mcp-head > div {
+  min-width: 0;
+}
+.mcp-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #b42318;
+}
+.mcp-snippet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.mcp-snippet-bar .spacer {
+  flex: 1;
+}
+.mcp-snippet-tabs {
+  display: flex;
+  gap: 4px;
+}
+.mcp-snippet-tabs button {
+  padding: 4px 10px;
+  font-size: 12px;
+  /* 文字颜色和底色一起过渡：否则切过去的一瞬间是白字配白底 */
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.mcp-snippet-tabs button[aria-pressed="true"] {
+  background: #1a1a1a;
+  border-color: #1a1a1a;
+  color: #ffffff;
+}
+.mcp-snippet {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #f6f6f6;
+  border: 1px solid #e6e6e6;
+  border-radius: 8px;
+  user-select: text;
+}
+.mcp-audit-block {
+  margin-top: 14px;
+}
+.mcp-audit {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.mcp-audit li {
+  display: grid;
+  grid-template-columns: 84px 96px 1fr auto;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid #ececec;
+}
+.mcp-audit time {
+  color: #777777;
+}
+.mcp-failed {
+  color: #b42318;
+}
+/* 写作页页眉：这篇是 AI 助手通过 MCP 排进来的 */
+.byline-origin {
+  padding: 1px 7px;
+  font-size: 11px;
+  border: 1px solid #dcdcdc;
+  border-radius: 999px;
+  color: #555555;
+}
+
 /* ===== /styles/editor-preview.css ===== */
 .formatbar button .lucide {
   display: block;
@@ -3690,6 +3782,9 @@ th {
   pointer-events: auto;
 }
 #toast.has-action button {
+  /* 文字长时让文字自己换行，按钮不被挤成两行 */
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 5px 10px;
   font-size: 12px;
   background: #ffffff;
@@ -7094,7 +7189,7 @@ button:disabled {
   font-size: 12px;
   margin-top: 14px;
 }
-.ov-two {
+.ov-lists {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 18px;

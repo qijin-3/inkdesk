@@ -119,6 +119,17 @@ app.whenReady().then(() => {
       }
     }
   };
+  desk.onMcpChange = (e) => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      try {
+        w.webContents.send("mcp-change", e);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  // 设置里打开过本机 MCP 连接的话，启动时接着开；开不起来不挡应用启动
+  desk.bootMcp();
   protocol.handle("inkasset", async (request) => {
     try {
       const id = decodeURIComponent(new URL(request.url).pathname.slice(1));
@@ -187,6 +198,9 @@ const passthrough = new Set([
   "project-read",
   "project-toggle",
   "metrics",
+  "mcp-status",
+  "mcp-enable",
+  "mcp-rotate-token",
   "agent-usage",
   "agent-models",
   "agent-test",

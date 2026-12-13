@@ -108,6 +108,9 @@
   pointer-events: auto;
 }
 #toast.has-action button {
+  /* 文字长时让文字自己换行，按钮不被挤成两行 */
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 5px 10px;
   font-size: 12px;
   background: #ffffff;

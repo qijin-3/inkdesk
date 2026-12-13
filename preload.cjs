@@ -18,6 +18,9 @@ const channels = [
   "import",
   "image",
   "refresh",
+  "mcp-status",
+  "mcp-enable",
+  "mcp-rotate-token",
   "recover-refresh",
   "finalize",
   "to-draft",
@@ -112,6 +115,11 @@ contextBridge.exposeInMainWorld("desk", {
     const listener = (_, e) => fn(e);
     ipcRenderer.on("agent-event", listener);
     return () => ipcRenderer.removeListener("agent-event", listener);
+  },
+  mcpChange: (fn) => {
+    const listener = (_, e) => fn(e);
+    ipcRenderer.on("mcp-change", listener);
+    return () => ipcRenderer.removeListener("mcp-change", listener);
   },
   updateProgress: (fn) => {
     const listener = (_, text) => fn(text);

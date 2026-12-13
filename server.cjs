@@ -16,6 +16,7 @@ desk.init({
 
 const agentSse = new Set();
 const reloadSse = new Set();
+const mcpSse = new Set();
 
 desk.onAgentProgress = (text) => {
   const line = "data: " + JSON.stringify(text) + "\n\n";
@@ -39,6 +40,19 @@ desk.onAgentEvent = (e) => {
     }
   }
 };
+// AI 助手通过 MCP 写入了草稿：推给页面，页面把新草稿并进列表
+desk.onMcpChange = (e) => {
+  const line = "data: " + JSON.stringify(e) + "\n\n";
+  for (const res of mcpSse) {
+    try {
+      res.write(line);
+    } catch {
+      mcpSse.delete(res);
+    }
+  }
+};
+// 设置里打开过本机 MCP 连接的话，启动时接着开
+desk.bootMcp();
 
 /**
  * 通知浏览器刷新（bundle / css 变更）。
@@ -138,6 +152,18 @@ const server = http.createServer(async (req, res) => {
     res.write("\n");
     agentSse.add(res);
     req.on("close", () => agentSse.delete(res));
+    return;
+  }
+
+  if (url === "/api/events/mcp" && req.method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    res.write("\n");
+    mcpSse.add(res);
+    req.on("close", () => mcpSse.delete(res));
     return;
   }
 
