@@ -300,3 +300,25 @@ test("image 动图上限 10 MB：恰好可插入，多 1 字节拒绝且不落�
     /图片格式或大小不支持/,
   );
 });
+
+test("标题带英文撇号、括号时，图片地址里不留 ' ( )：存盘、读回都不被截断", (t) => {
+  const v = fixture(t);
+  const title = "OpenAI's 新模型 (2026)";
+  const src = v.image(title, Buffer.from("x"), ".png");
+  // encodeURIComponent 不转义 !'()*：撇号会截断主进程找 <img src> 的正则（推送时整张图被丢掉），
+  // 括号会截断 Markdown 链接和写回文件的 ![[...]]
+  assert.doesNotMatch(src, /['()!*]/);
+  assert.match(
+    decodeURIComponent(src.slice("inkasset://vault/".length)),
+    /^Attachment\/OpenAI's 新模型 \(2026\)\/file-\d{17}\.png$/,
+  );
+  const d = { ...draft(), title };
+  d.body = "![图片](" + src + ")";
+  v.load();
+  v.saveDoc(d);
+  assert.match(
+    fs.readFileSync(v.p(`Demo_AI/02_Drafts/${title}.md`), "utf8"),
+    /!\[\[Attachment\/OpenAI's 新模型 \(2026\)\/file-\d{17}\.png\]\]/,
+  );
+  assert.equal(v.load().documents[0].body, `![图片](${src})`);
+});

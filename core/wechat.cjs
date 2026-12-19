@@ -60,8 +60,9 @@ async function pushWechatDraft(core, payload) {
   const srcs = [
     ...new Set(
       htmls.flatMap((html) =>
-        [...html.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(
-          (m) => m[1],
+        // 引号要成对：老版本存下的图片地址里带撇号（标题里有 '），不能在撇号处截断
+        [...html.matchAll(/<img\b[^>]*\bsrc=(?:"([^"]+)"|'([^']+)')/gi)].map(
+          (m) => m[1] ?? m[2],
         ),
       ),
     ),

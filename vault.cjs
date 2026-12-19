@@ -9,6 +9,16 @@ const clean = (s) =>
     .replace(/^\.+|\.+$/g, "")
     .trim()
     .slice(0, 110) || "未命名文章";
+/**
+ * 仓库内文件放进正文时用的地址编码。encodeURIComponent 不转义 !'()*：
+ * 撇号会截断主进程找 <img src> 的正则（推送时整张图被丢掉），
+ * 括号会截断 Markdown 链接和写回文件的 ![[...]]，所以把这几个也转义掉。
+ */
+const encodeRef = (rel) =>
+  encodeURIComponent(rel).replace(
+    /[!'()*]/g,
+    (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+  );
 const now = () => new Date().toISOString();
 function split(text) {
   const m =
@@ -492,7 +502,7 @@ class Vault {
   display(body, note) {
     const url = (ref) => {
       const r = this.resolveImage(ref, note);
-      return r ? "inkasset://vault/" + encodeURIComponent(r) : null;
+      return r ? "inkasset://vault/" + encodeRef(r) : null;
     };
     return body
       .replace(/!\[\[([^\]]+)\]\]/g, (all, r) => {
@@ -998,7 +1008,7 @@ class Vault {
       }
     }
     this.assetList.push(this.p(rel));
-    return "inkasset://vault/" + encodeURIComponent(rel);
+    return "inkasset://vault/" + encodeRef(rel);
   }
   materials() {
     return files(this.p("00_wiki"))

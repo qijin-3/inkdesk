@@ -11,11 +11,17 @@ const fs = require("node:fs"),
 const ACCOUNT = "Demo_AI";
 const TITLE = "长文分篇";
 const SECTIONS = 150;
+// 三节里各放同一张正文配图。图片文件夹名带撇号（标题里有 ' 的文章都这样）：
+// 以前地址在撇号处被截断，正文图被整张丢掉，只剩标题块图
+const BODY_IMAGE = "Attachment/OpenAI's 图/file-20260101120000000.png";
+const BODY_IMAGE_SECTIONS = [1, 75, 150];
 // 每节一个二级标题（推送时画成图）加一段话，段落里带节号，方便核对各篇的先后
 const BODY = Array.from(
   { length: SECTIONS },
   (_, i) =>
-    `## 第 ${i + 1} 节\n\n${"这是用来把正文撑过两万字符的一段话。".repeat(2)}（第 ${i + 1} 节）\n`,
+    `## 第 ${i + 1} 节\n\n${"这是用来把正文撑过两万字符的一段话。".repeat(2)}（第 ${i + 1} 节）\n${
+      BODY_IMAGE_SECTIONS.includes(i + 1) ? `\n![[${BODY_IMAGE}]]\n` : ""
+    }`,
 ).join("\n");
 // 整篇是一个列表：列表是整块，切不开，单独一块超过上限
 const HUGE_LIST = Array.from(
@@ -144,6 +150,10 @@ const splitChecks = () => {
   fs.writeFileSync(path.join(drafts, "短稿.md"), "短稿正文");
   const coverPath = path.join(dir, "cover.png");
   fs.writeFileSync(coverPath, PNG_1PX);
+  fs.mkdirSync(path.join(vaultRoot, path.dirname(BODY_IMAGE)), {
+    recursive: true,
+  });
+  fs.writeFileSync(path.join(vaultRoot, BODY_IMAGE), PNG_1PX);
   // 沙箱里的公众号配置是空的，这里给一份假的凭证，够走到微信接口
   fs.writeFileSync(
     path.join(dir, "workspace.json"),
@@ -322,6 +332,19 @@ const splitChecks = () => {
     assert.equal(firstSection[0], 1);
     assert.ok(firstSection.every((n, i) => i === 0 || n > firstSection[i - 1]), `节号没有递增：${firstSection}`);
     assert.equal(covers, 1, "封面只上传一次");
+    // 正文配图：文件夹名带撇号，地址要在；同一张只传一次，三处都换成上传后的地址
+    const bodyUploads = calls.filter(
+      (c) => c.url.includes("/media/uploadimg") && c.body.name.startsWith("file-"),
+    );
+    assert.equal(bodyUploads.length, 1, "同一张正文配图只上传一次");
+    const bodySrc = `src="https://mmbiz.qpic.cn/img/${calls.indexOf(bodyUploads[0]) + 1}"`;
+    assert.equal(
+      made.reduce((s, d) => s + d.content.split(bodySrc).length - 1, 0),
+      BODY_IMAGE_SECTIONS.length,
+      "每处正文配图都换成了上传后的地址",
+    );
+    for (const d of made)
+      assert.doesNotMatch(d.content, /inkasset|OpenAI/, "正文里不该留本地地址");
     assert.equal(
       toast,
       `已推送到草稿箱「${TITLE}（一）」等 ${made.length} 条草稿（上传 ${images} 张图）`,

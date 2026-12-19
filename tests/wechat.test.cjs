@@ -561,6 +561,36 @@ test("pushWechatDraft：第二条草稿没建成时说清第一条已在草稿�
   }
 });
 
+test("pushWechatDraft：图片地址里带撇号（标题里有 '）时整张上传、整张替换，不丢图", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = stubPush(dir);
+  try {
+    fs.mkdirSync(path.join(dir, "Attachment", "OpenAI's 新模型"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(dir, "Attachment", "OpenAI's 新模型", "file-1.png"),
+      Buffer.from("PNG-A"),
+    );
+    // 0.3.7 及以前存下来的地址：encodeURIComponent 不转义撇号。
+    // 以前正则在撇号处截断，路径找不到，这张图被当成「无法解析」悄悄删掉
+    const src =
+      "inkasset://vault/" +
+      encodeURIComponent("Attachment/OpenAI's 新模型/file-1.png");
+    const html = `<p><img src="${src}"></p>`;
+    const result = await Wechat.pushWechatDraft(s.core, { title: "t", htmls: [html] });
+    assert.equal(s.calls.image.length, 1, "这张图要上传");
+    assert.equal(result.imageCount, 1);
+    assert.equal(
+      s.calls.drafts[0].content,
+      '<p><img src="https://mmbiz.qpic.cn/img/1"></p>',
+    );
+  } finally {
+    s.restore();
+  }
+});
+
 test("pushWechatDraft：没有正文时报正文为空", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkdesk-wxpush-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
