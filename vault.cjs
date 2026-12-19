@@ -132,6 +132,20 @@ function normalizeAccountEntry(a) {
 
 /** 动图上限：与公众号永久素材接口一致，插入时就拦住，推送时不会超限 */
 const GIF_MAX_BYTES = 10 * 1024 * 1024;
+const IMAGE_EXTS = /^\.(png|jpe?g|gif|webp)$/i;
+const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/**
+ * 按路径插入图片（拖进来的文件）时先看格式和大小，再读文件：
+ * 很大的文件不用整个装进内存才发现不支持。
+ * @param {string} filePath
+ * @returns {string} 小写的扩展名
+ */
+function peekImageFile(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (!IMAGE_EXTS.test(ext) || fs.statSync(filePath).size > IMAGE_MAX_BYTES)
+    throw Error("图片格式或大小不支持");
+  return ext;
+}
 
 const compact = (account) =>
   `# ${accountLabel(account)} · 写作约定\n\n## 我是谁\n持续记录自己的判断与实践，写给关心同类问题的读者。\n\n## 怎么表达\n- 像与朋友聊天，具体、坦诚；保留自己的判断和不确定性。\n- 从真实问题或经历出发，有用时给出例子；不强制套结构、金句或行动清单。\n- 不编造经历、效果、引用和数据；避免焦虑营销与夸张承诺。\n\n## 怎么协作\n- 我写、我决定；AI 只处理本次按钮或对话的要求，改稿先预览。\n- 核查区分事实、观点和推测；没有来源的关键事实标为待核实。\n- 定稿前由我确认，保存版本后移入本账号 Archive；平台数据来自文章 YAML。\n`;
@@ -975,11 +989,16 @@ class Vault {
     this.writeJSON(this.meta + "/index.json", this.index);
     this.cache.delete(id);
   }
+  /**
+   * 文章的附件文件夹（正文配图都存在这里），按文章文件名建：name 是不带 .md 的文件名。
+   * @param {string} name
+   * @returns {string} vault 相对路径
+   */
+  attachmentFolder(name) {
+    return "Attachment/" + clean(name);
+  }
   image(title, bytes, ext) {
-    if (
-      !/^\.(png|jpe?g|gif|webp)$/i.test(ext) ||
-      bytes.length > 20 * 1024 * 1024
-    )
+    if (!IMAGE_EXTS.test(ext) || bytes.length > IMAGE_MAX_BYTES)
       throw Error("图片格式或大小不支持");
     if (/^\.gif$/i.test(ext) && bytes.length > GIF_MAX_BYTES)
       throw Error("动图超过 10 MB，请压缩后再插入");
@@ -993,7 +1012,7 @@ class Vault {
       pad(date.getMinutes()) +
       pad(date.getSeconds()) +
       pad(date.getMilliseconds(), 3);
-    const folder = "Attachment/" + clean(title),
+    const folder = this.attachmentFolder(title),
       name = "file-" + stamp;
     let rel = folder + "/" + name + ext,
       i = 0;
@@ -1455,6 +1474,8 @@ module.exports = {
   clean,
   compact,
   GIF_MAX_BYTES,
+  IMAGE_MAX_BYTES,
+  peekImageFile,
   normalizeAccountMode,
   normalizeAccountEntry,
   normalizePublishAt,

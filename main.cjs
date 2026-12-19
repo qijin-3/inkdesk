@@ -208,6 +208,7 @@ const passthrough = new Set([
   "published-read",
   "vault-reveal",
   "vault-open",
+  "attachments-open",
   "to-draft",
   "finalize",
   "published-backup",
@@ -362,7 +363,8 @@ ipcMain.handle("project-upload", async (_, data) => {
 });
 
 ipcMain.handle("image", async (_, payload = {}) => {
-  if (payload.bytes) return desk.image(payload);
+  // 粘贴进来的带字节；拖进来的带本地路径。都没有就是点了「插入图片」，弹文件选择框
+  if (payload.bytes || payload.filePath) return desk.image(payload);
   const r = await dialog.showOpenDialog({
     properties: ["openFile"],
     filters: [

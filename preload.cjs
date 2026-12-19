@@ -52,6 +52,7 @@ const channels = [
   "published-backup",
   "vault-reveal",
   "vault-open",
+  "attachments-open",
   "draft-delete",
   "draft-projects",
   "draft-project-create",

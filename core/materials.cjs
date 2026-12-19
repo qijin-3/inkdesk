@@ -9,6 +9,7 @@ const {
 } = require("../calendar.cjs");
 const Groups = require("./groups.cjs");
 const Notes = require("./notes.cjs");
+const { peekImageFile } = require("../vault.cjs");
 
 /**
  * 列出素材库，并用当前草稿标题补全引用信息。
@@ -135,7 +136,7 @@ function toDraft(core, rel) {
 }
 
 /**
- * 插入图片；支持 bytes、filePath，或由 Electron 对话框在外部选文件后传入 filePath。
+ * 插入图片；支持 bytes、filePath（拖进来的文件），或由 Electron 对话框在外部选文件后传入 filePath。
  * @param {{ articleId: string, bytes?: number[], type?: string, filePath?: string }} payload
  */
 function image(core, payload = {}) {
@@ -143,8 +144,9 @@ function image(core, payload = {}) {
   if (!doc) throw Error("请先保存文章再添加图片");
   let bytes, ext;
   if (payload.filePath) {
+    // 先看格式和大小再读文件
+    ext = peekImageFile(payload.filePath);
     bytes = fs.readFileSync(payload.filePath);
-    ext = path.extname(payload.filePath).toLowerCase();
   } else if (payload.bytes) {
     bytes = Buffer.from(payload.bytes);
     ext = {

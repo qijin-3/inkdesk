@@ -89,6 +89,20 @@ import {
 } from "./ui/html.js";
 import { publishHTMLInner, pushedDraftMessage } from "./ui/publish.js";
 import { splitWechatHTML, WECHAT_SPLIT_STOP } from "./ui/wechat-split.js";
+import {
+  attachmentsButtonHtml,
+  articleHasImages,
+  bindAttachmentsButton,
+  mountAttachmentsButton,
+} from "./ui/attachments.js";
+import {
+  bindImageDrop,
+  copyImage,
+  imageFilePayload,
+  isLocalImageSrc,
+  insertImageFiles,
+  insertImages,
+} from "./ui/editor-images.js";
 import { showUnmatchedMatcher } from "./ui/import-match.js";
 import {
   materialPreviewCardHTML,
@@ -1540,6 +1554,50 @@ function openAssistant() {
 }
 
 /**
+ * 把拖进来、粘贴进来的图片文件存进当前文章，再插进正文。
+ * @param {File[]} files
+ * @param {number|null} [pos] 插到正文的位置；不给就插到光标处
+ * @returns {Promise<string[]>} 插进去的图片地址
+ */
+async function insertArticleImages(files, pos) {
+  const imageDoc = current,
+    imageEditor = editor;
+  sync();
+  if (!(await persist())) return [];
+  return insertImageFiles(files, {
+    store: async (f) =>
+      assetUrl(
+        await api("image", {
+          articleId: imageDoc.id,
+          ...(await imageFilePayload(f, window.desk?.pathForFile)),
+        }),
+      ),
+    insert: (srcs) => placeArticleImages(imageDoc, imageEditor, srcs, pos),
+  });
+}
+
+/**
+ * 把已经存好的图片写进文章：还在编辑这篇文章就插进正文，并把「附件」按钮补进工具栏；
+ * 存图期间切走了，就追加到那篇文章末尾。
+ * @param {number|null} [pos]
+ */
+async function placeArticleImages(imageDoc, imageEditor, srcs, pos) {
+  if (current === imageDoc && editor === imageEditor) {
+    // 存图要花点时间，期间正文可能改过：松手的位置超出现在的正文就落在末尾
+    const end = imageEditor.state.doc.content.size;
+    insertImages(imageEditor, srcs, pos == null ? null : Math.min(pos, end));
+    mountAttachmentsButton(
+      $(".formatbar"),
+      { id: imageDoc.id, title: imageDoc.title },
+      { api },
+    );
+  } else {
+    imageDoc.body += srcs.map((src) => "\n\n![图片](" + src + ")").join("");
+    await persist();
+  }
+}
+
+/**
  * 打开右侧栏并显示当前文章的素材库。
  */
 function openArticleMaterials() {
@@ -1834,7 +1892,7 @@ function renderPreviewInner() {
   removeArticleOutline();
   if (previewPane !== "social") previewPane = "wechat";
   $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">退出预览</button><button id="finalize" class="primary">发布</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${new Date().toLocaleDateString("zh-CN")} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(draftDisplayTitle(current.title))}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
+    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">退出预览</button><button id="finalize" class="primary">发布</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${new Date().toLocaleDateString("zh-CN")} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span>${attachmentsButtonHtml(articleHasImages(current))}<button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(draftDisplayTitle(current.title))}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
   bindArticleHeader();
   bindPublishButton();
   enhanceWechatPreview();
@@ -1843,6 +1901,7 @@ function renderPreviewInner() {
   });
   $("#copy-publish").onclick = () => copyPublish(current);
   $("#push-wechat").onclick = () => pushWechatDraft(current);
+  bindAttachmentsButton($("#main"), { id: current.id, title: current.title }, { api });
   // 先收起侧栏（会 destroy 旧 ctl），再绑定本页小红书排版
   renderAssistantRail();
   socialPreviewCtl = bindSocialPreview($(".paper-wrap") || document, {
@@ -1872,7 +1931,7 @@ function renderPublishedPreviewInner() {
   const html = publishedSourceHTML(doc.body);
   if (isXAccount()) {
     $("#main").innerHTML =
-      `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc.body || "").length)} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">返回</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></section></div>`;
+      `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc.body || "").length)} 字</span></div></div><div class="header-actions">${attachmentsButtonHtml(articleHasImages(publishedPreview))}<button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">返回</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></section></div>`;
     $("#layout").onclick = () => {
       publishedPreview = null;
       page = publishedBack;
@@ -1882,12 +1941,13 @@ function renderPublishedPreviewInner() {
       movePublishedToDraft(publishedPreview.path);
     $("#published-backup").onclick = () =>
       backupPublishedArticle(publishedPreview.path);
+    bindAttachmentsButton($("#main"), { path: publishedPreview.path }, { api });
     renderAssistantRail();
     return;
   }
   if (previewPane !== "social") previewPane = "wechat";
   $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc.body || "").length)} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">退出预览</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
+    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(doc.title || "未命名文章")}</h1><div class="byline">${esc(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc.body || "").length)} 字</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} 本地同步</button><button type="button" id="published-to-draft">移回草稿</button><button id="layout" class="primary">退出预览</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="预览分栏"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">公众号</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">小红书</button></div><span></span>${attachmentsButtonHtml(articleHasImages(publishedPreview))}<button type="button" id="social-export" disabled>${I.imageDown()} 导出图片</button><button type="button" id="copy-publish">${I.copy()} 复制排版</button><button type="button" id="push-wechat">${I.send()} 推送到公众号</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc(doc.title || "未命名文章")}</h1><div id="article-preview">${html}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">正在排版…</p><div id="social-pages"></div></div></section></div>`;
   $("#layout").onclick = () => {
     publishedPreview = null;
     page = publishedBack;
@@ -1897,6 +1957,7 @@ function renderPublishedPreviewInner() {
     movePublishedToDraft(publishedPreview.path);
   $("#published-backup").onclick = () =>
     backupPublishedArticle(publishedPreview.path);
+  bindAttachmentsButton($("#main"), { path: publishedPreview.path }, { api });
   enhanceWechatPreview();
   $$("[data-preview-pane]").forEach((btn) => {
     btn.onclick = () => setPreviewPane(btn.dataset.previewPane);
@@ -1947,7 +2008,7 @@ function renderWriteInner() {
       ? `<span class="byline-origin" title="AI 助手通过 MCP 排进来的文章，发布前看一眼">来自 ${esc(current.createdBy)}</span> · `
       : "") + new Date().toLocaleDateString("zh-CN");
   $("#main").innerHTML =
-    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">发布</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="加粗">${I.bold()}</button><button data-fmt="italic" title="斜体">${I.italic()}</button><button data-fmt="heading1" title="一级标题">${I.h1()}</button><button data-fmt="heading" title="二级标题">${I.h2()}</button><button data-fmt="bulletList" title="列表">${I.list()}</button><button data-fmt="blockquote" title="引用">${I.quote()}</button><button id="image" title="插入图片">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="文章分组" title="分组影响本地同步默认路径">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="审阅" aria-haspopup="true" aria-expanded="false">${I.eye()} 审阅</button><div class="selection-bar" hidden><span id="selection-label">选中正文，让 AI 帮你推敲</span><button id="tag-selection">${I.tags()} 引用选段</button></div></div><button id="focus" title="专注">${I.focus()} 专注</button><button id="article-materials" title="本文素材">${I.library()} 素材</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">审阅中</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">全部接受</button><button type="button" data-inline="reject-all">全部拒绝</button><button type="button" data-inline="finish" class="primary">完成</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc(titlePlaceholder)}" aria-label="标题" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>添加到 AI 对话</span></button></div></div>`;
+    `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">保存</button><button type="button" id="version-menu" aria-label="版本历史" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">发布</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="文章信息">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} 字</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="加粗">${I.bold()}</button><button data-fmt="italic" title="斜体">${I.italic()}</button><button data-fmt="heading1" title="一级标题">${I.h1()}</button><button data-fmt="heading" title="二级标题">${I.h2()}</button><button data-fmt="bulletList" title="列表">${I.list()}</button><button data-fmt="blockquote" title="引用">${I.quote()}</button><button id="image" title="插入图片">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="文章分组" title="分组影响本地同步默认路径">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="审阅" aria-haspopup="true" aria-expanded="false">${I.eye()} 审阅</button><div class="selection-bar" hidden><span id="selection-label">选中正文，让 AI 帮你推敲</span><button id="tag-selection">${I.tags()} 引用选段</button></div></div><button id="focus" title="专注">${I.focus()} 专注</button><button id="article-materials" title="本文素材">${I.library()} 素材</button>${attachmentsButtonHtml(articleHasImages(current))}</div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">审阅中</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">全部接受</button><button type="button" data-inline="reject-all">全部拒绝</button><button type="button" data-inline="finish" class="primary">完成</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc(titlePlaceholder)}" aria-label="标题" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>添加到 AI 对话</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
   syncAsterFace();
   const onSelectionScroll = () => {
@@ -2009,6 +2070,18 @@ function renderWriteInner() {
           if (editor) placeSelectionFloat(editor);
           return false;
         },
+        copy(view, event) {
+          // 只管选中的是正文里的本地图片；选中一段文字（哪怕里面有图）照旧交给编辑器
+          const node = view.state.selection.node;
+          if (node?.type.name !== "image" || !isLocalImageSrc(node.attrs.src))
+            return false;
+          // 不拦的话浏览器会先往剪贴板写一份文字选择，盖掉后面放进去的图片
+          event.preventDefault();
+          copyImage(node.attrs.src, { api }).catch((e) =>
+            toastError(e, "复制图片失败"),
+          );
+          return true;
+        },
       },
       handlePaste(view, event) {
         const item = [...(event.clipboardData?.items || [])].find((i) =>
@@ -2016,29 +2089,10 @@ function renderWriteInner() {
         );
         if (!item) return false;
         const f = item.getAsFile();
-        const imageDoc = current,
-          imageEditor = editor;
-        f.arrayBuffer().then(async (b) => {
-          try {
-            sync();
-            if (!(await persist())) return;
-            const src = assetUrl(
-              await api("image", {
-                articleId: imageDoc.id,
-                bytes: Array.from(new Uint8Array(b)),
-                type: f.type,
-              }),
-            );
-            if (current === imageDoc && editor === imageEditor)
-              editor.chain().focus().setImage({ src }).run();
-            else {
-              imageDoc.body += "\n\n![图片](" + src + ")";
-              await persist();
-            }
-          } catch (e) {
-            toastError(e, "插入图片失败");
-          }
-        });
+        if (f)
+          insertArticleImages([f]).catch((e) =>
+            toastError(e, "插入图片失败"),
+          );
         return true;
       },
     },
@@ -2051,6 +2105,15 @@ function renderWriteInner() {
   window.addEventListener("scroll", onSelectionScroll, true);
   window.addEventListener("resize", onSelectionScroll);
   window.addEventListener("resize", fitTitle);
+  // 外部图片文件拖到纸上：拖到正文里插在松手处，拖到标题等别处插到光标处
+  bindImageDrop($(".paper-wrap"), {
+    drop: (files, pos) => insertArticleImages(files, pos),
+    positionAt: (x, y) =>
+      editor.view.posAtCoords({ left: x, top: y })?.pos ?? null,
+    toast,
+    hideToast,
+    fail: (e) => toastError(e, "插入图片失败"),
+  });
   $("#article-materials").onclick = () => {
     if (assistantOpen && railMode === "materials") {
       assistantOpen = false;
@@ -2059,6 +2122,7 @@ function renderWriteInner() {
     }
     openArticleMaterials();
   };
+  bindAttachmentsButton(document, { id: current.id, title: current.title }, { api });
   $("#title").value = current.title;
   $("#title").oninput = (e) => {
     current.title = e.target.value;
@@ -2136,14 +2200,7 @@ function renderWriteInner() {
         imagePayload = { ...imagePayload, ...picked };
       }
       const src = assetUrl(await api("image", imagePayload));
-      if (src) {
-        if (current === imageDoc && editor === imageEditor)
-          editor.chain().focus().setImage({ src }).run();
-        else {
-          imageDoc.body += "\n\n![图片](" + src + ")";
-          await persist();
-        }
-      }
+      if (src) await placeArticleImages(imageDoc, imageEditor, [src]);
     } catch (e) {
       toastError(e, "插入图片失败");
     }

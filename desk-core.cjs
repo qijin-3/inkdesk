@@ -76,6 +76,7 @@ class DeskCore {
   setArticleGroup(data) { return Groups.setArticleGroup(this, data); }
   backupPublished(rel, destDir) { return Groups.backupPublished(this, rel, destDir); }
   openVaultFile(rel, mode) { return Groups.openVaultFile(this, rel, mode); }
+  openAttachmentFolder(data) { return Groups.openAttachmentFolder(this, data); }
   archiveRecords(rel) { return Groups.archiveRecords(this, rel); }
 
   listMaterials(data) { return Materials.listMaterials(this, data); }

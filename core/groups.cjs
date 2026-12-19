@@ -194,6 +194,37 @@ function openVaultFile(core, rel, mode) {
   return abs;
 }
 
+/**
+ * 这篇文章的附件文件夹的绝对路径（正文配图都存在这里）；没插入过图片时文件夹还不存在，返回 null。
+ * 文件夹按文章文件名建，和 vault.image 一致：草稿传 id，已发布文章传 path，没存过的传 title。
+ * @param {{ id?: string, path?: string, title?: string }} data
+ * @returns {string|null}
+ */
+function attachmentFolder(core, data = {}) {
+  const file =
+    (data.id && core.vault.index[data.id]?.path) || String(data.path || "");
+  const abs = core.vault.p(
+    core.vault.attachmentFolder(path.basename(file, ".md") || data.title),
+  );
+  return fs.existsSync(abs) && fs.statSync(abs).isDirectory()
+    ? within(core.vault.root, abs)
+    : null;
+}
+
+/**
+ * 在访达中打开这篇文章的附件文件夹。
+ * @param {{ id?: string, path?: string, title?: string }} data
+ * @returns {string} 打开的文件夹
+ */
+function openAttachmentFolder(core, data = {}) {
+  const abs = attachmentFolder(core, data);
+  if (!abs) throw Error("这篇文章还没有附件，插入图片后会自动建文件夹");
+  if (process.platform !== "darwin") throw Error("当前仅支持 macOS");
+  const { execFileSync } = require("node:child_process");
+  execFileSync("open", [abs]);
+  return abs;
+}
+
 /** 读取归档文章的版本与对话 */
 function archiveRecords(core, rel) {
   const found = Object.entries(core.vault.index).find(
@@ -293,5 +324,6 @@ module.exports = {
   saveGroups,
   backupPublished,
   openVaultFile,
+  openAttachmentFolder,
   archiveRecords,
 };

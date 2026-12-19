@@ -32766,6 +32766,106 @@ function splitWechatHTML(html2) {
   return { htmls, oversize: false, tooMany: false };
 }
 
+// ui/attachments.js
+var articleHasImages = (doc3) => /!\[(?:[^\]]*\]\(|\[[^\]]*\]\])/.test(String(doc3?.body || "")) || /<img\b/i.test(String(doc3?.richHTML || ""));
+var BUTTON = `<button type="button" id="open-attachments" title="\u5728\u8BBF\u8FBE\u4E2D\u6253\u5F00\u8FD9\u7BC7\u6587\u7AE0\u7684\u9644\u4EF6\u6587\u4EF6\u5939">${I.paperclip()} \u9644\u4EF6</button>`;
+function attachmentsButtonHtml(hasImages) {
+  return hasImages && !isWeb() ? BUTTON : "";
+}
+function mountAttachmentsButton(toolbar, ref2, deps) {
+  if (isWeb() || toolbar.querySelector("#open-attachments")) return;
+  toolbar.querySelector("#article-materials")?.insertAdjacentHTML(
+    "afterend",
+    BUTTON
+  );
+  bindAttachmentsButton(toolbar, ref2, deps);
+}
+function bindAttachmentsButton(root2, ref2, deps) {
+  const btn = root2.querySelector("#open-attachments");
+  if (!btn) return;
+  btn.onclick = async () => {
+    try {
+      await deps.api("attachments-open", ref2);
+    } catch (e) {
+      toastError(e, "\u6253\u4E0D\u5F00\u9644\u4EF6\u6587\u4EF6\u5939");
+    }
+  };
+}
+
+// ui/editor-images.js
+async function imageFilePayload(file, pathForFile) {
+  const filePath = pathForFile?.(file) || "";
+  if (filePath) return { filePath };
+  return {
+    bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+    type: file.type
+  };
+}
+async function insertImageFiles(files, deps) {
+  const srcs = [];
+  let error = null;
+  for (const file of files) {
+    try {
+      const src = await deps.store(file);
+      if (src) srcs.push(src);
+    } catch (e) {
+      error = error || e;
+    }
+  }
+  if (srcs.length) await deps.insert(srcs);
+  if (error) throw error;
+  return srcs;
+}
+function droppedImageFiles(dataTransfer) {
+  return [...dataTransfer?.files || []].filter(
+    (f) => f.type.startsWith("image/") && f.size > 0
+  );
+}
+function insertImages(editor2, srcs, pos) {
+  const content = srcs.map((src) => ({ type: "image", attrs: { src } }));
+  const chain = editor2.chain().focus();
+  if (pos == null) chain.insertContent(content).run();
+  else chain.insertContentAt(pos, content).run();
+}
+function bindImageDrop(paper, deps) {
+  const isFileDrag = (dt) => [...dt?.types || []].includes("Files");
+  let depth = 0;
+  paper.addEventListener("dragenter", (e) => {
+    if (!isFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    if (++depth === 1) deps.toast("\u677E\u5F00\u5373\u53EF\u63D2\u5165\u56FE\u7247", { sticky: true });
+  });
+  paper.addEventListener("dragover", (e) => {
+    if (!isFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  paper.addEventListener("dragleave", () => {
+    if (depth > 0 && --depth === 0) deps.hideToast();
+  });
+  paper.addEventListener("drop", (e) => {
+    depth = 0;
+    deps.hideToast();
+    const dropped = [...e.dataTransfer?.files || []];
+    if (!dropped.length) return;
+    e.preventDefault();
+    const images = droppedImageFiles(e.dataTransfer);
+    if (!images.length) return deps.toast("\u53EA\u80FD\u62D6\u5165\u56FE\u7247\u6587\u4EF6");
+    deps.drop(images, deps.positionAt(e.clientX, e.clientY)).catch(deps.fail);
+  });
+}
+var isLocalImageSrc = (src) => /^(inkasset:\/\/|\/api\/asset\/)/.test(String(src || ""));
+async function copyImage(src, deps) {
+  const blob = await (await fetch(assetUrl(src))).blob();
+  await deps.api("copy", {
+    text: "",
+    image: {
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+      type: blob.type || "image/png"
+    }
+  });
+}
+
 // ui/import-match.js
 function showUnmatchedMatcher(preview) {
   return new Promise((resolve) => {
@@ -34963,6 +35063,34 @@ function openAssistant() {
   assistantOpen = true;
   renderAssistantRail();
 }
+async function insertArticleImages(files, pos) {
+  const imageDoc = current, imageEditor = editor;
+  sync();
+  if (!await persist()) return [];
+  return insertImageFiles(files, {
+    store: async (f) => assetUrl(
+      await api("image", {
+        articleId: imageDoc.id,
+        ...await imageFilePayload(f, window.desk?.pathForFile)
+      })
+    ),
+    insert: (srcs) => placeArticleImages(imageDoc, imageEditor, srcs, pos)
+  });
+}
+async function placeArticleImages(imageDoc, imageEditor, srcs, pos) {
+  if (current === imageDoc && editor === imageEditor) {
+    const end = imageEditor.state.doc.content.size;
+    insertImages(imageEditor, srcs, pos == null ? null : Math.min(pos, end));
+    mountAttachmentsButton(
+      $(".formatbar"),
+      { id: imageDoc.id, title: imageDoc.title },
+      { api }
+    );
+  } else {
+    imageDoc.body += srcs.map((src) => "\n\n![\u56FE\u7247](" + src + ")").join("");
+    await persist();
+  }
+}
 function openArticleMaterials() {
   if (page !== "write" || !current || previewMode) return;
   sync();
@@ -35206,7 +35334,7 @@ function renderPreviewInner() {
   previewDocId = current.id;
   removeArticleOutline();
   if (previewPane !== "social") previewPane = "wechat";
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button><button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${(/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN")} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(draftDisplayTitle(current.title))}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
+  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button><button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${(/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN")} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span>${attachmentsButtonHtml(articleHasImages(current))}<button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(draftDisplayTitle(current.title))}</h1><div id="article-preview">${articleSourceHTML()}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
   bindArticleHeader();
   bindPublishButton();
   enhanceWechatPreview();
@@ -35215,6 +35343,7 @@ function renderPreviewInner() {
   });
   $("#copy-publish").onclick = () => copyPublish(current);
   $("#push-wechat").onclick = () => pushWechatDraft(current);
+  bindAttachmentsButton($("#main"), { id: current.id, title: current.title }, { api });
   renderAssistantRail();
   socialPreviewCtl = bindSocialPreview($(".paper-wrap") || document, {
     html: socialSourceHTML(),
@@ -35239,7 +35368,7 @@ function renderPublishedPreviewInner() {
   };
   const html2 = publishedSourceHTML(doc3.body);
   if (isXAccount()) {
-    $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc3.body || "").length)} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u8FD4\u56DE</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></section></div>`;
+    $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc3.body || "").length)} \u5B57</span></div></div><div class="header-actions">${attachmentsButtonHtml(articleHasImages(publishedPreview))}<button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u8FD4\u56DE</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><article class="paper"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></section></div>`;
     $("#layout").onclick = () => {
       publishedPreview = null;
       page = publishedBack;
@@ -35247,11 +35376,12 @@ function renderPublishedPreviewInner() {
     };
     $("#published-to-draft").onclick = () => movePublishedToDraft(publishedPreview.path);
     $("#published-backup").onclick = () => backupPublishedArticle(publishedPreview.path);
+    bindAttachmentsButton($("#main"), { path: publishedPreview.path }, { api });
     renderAssistantRail();
     return;
   }
   if (previewPane !== "social") previewPane = "wechat";
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc3.body || "").length)} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span><button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
+  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div class="byline">${esc2(publishedPreview.path.split("/").pop())} <span>${fmtCount((doc3.body || "").length)} \u5B57</span></div></div><div class="header-actions"><button type="button" id="published-backup">${I.folder()} \u672C\u5730\u540C\u6B65</button><button type="button" id="published-to-draft">\u79FB\u56DE\u8349\u7A3F</button><button id="layout" class="primary">\u9000\u51FA\u9884\u89C8</button></div></header><div class="workspace preview-mode"><section class="paper-wrap"><div class="formatbar preview-toolbar"><div class="preview-tabs" role="tablist" aria-label="\u9884\u89C8\u5206\u680F"><button type="button" role="tab" data-preview-pane="wechat" class="${previewPane === "wechat" ? "active" : ""}" aria-selected="${previewPane === "wechat"}">\u516C\u4F17\u53F7</button><button type="button" role="tab" data-preview-pane="social" class="${previewPane === "social" ? "active" : ""}" aria-selected="${previewPane === "social"}">\u5C0F\u7EA2\u4E66</button></div><span></span>${attachmentsButtonHtml(articleHasImages(publishedPreview))}<button type="button" id="social-export" disabled>${I.imageDown()} \u5BFC\u51FA\u56FE\u7247</button><button type="button" id="copy-publish">${I.copy()} \u590D\u5236\u6392\u7248</button><button type="button" id="push-wechat">${I.send()} \u63A8\u9001\u5230\u516C\u4F17\u53F7</button></div><div class="preview-pane" data-pane="wechat" ${previewPane !== "wechat" ? "hidden" : ""}><article class="paper wechat-preview"><h1 class="preview-title">${esc2(doc3.title || "\u672A\u547D\u540D\u6587\u7AE0")}</h1><div id="article-preview">${html2}</div></article></div><div class="preview-pane preview-pane-social" data-pane="social" ${previewPane !== "social" ? "hidden" : ""}><p id="social-status" class="social-pane-status">\u6B63\u5728\u6392\u7248\u2026</p><div id="social-pages"></div></div></section></div>`;
   $("#layout").onclick = () => {
     publishedPreview = null;
     page = publishedBack;
@@ -35259,6 +35389,7 @@ function renderPublishedPreviewInner() {
   };
   $("#published-to-draft").onclick = () => movePublishedToDraft(publishedPreview.path);
   $("#published-backup").onclick = () => backupPublishedArticle(publishedPreview.path);
+  bindAttachmentsButton($("#main"), { path: publishedPreview.path }, { api });
   enhanceWechatPreview();
   $$("[data-preview-pane]").forEach((btn) => {
     btn.onclick = () => setPreviewPane(btn.dataset.previewPane);
@@ -35300,7 +35431,7 @@ function renderWriteInner() {
   const previewBtn = isXAccount() ? "" : `<button id="layout">\u9884\u89C8</button>`;
   const titlePlaceholder = isXAccount() ? "\u5E16\u6587\u9996\u53E5\uFF0C\u65B9\u4FBF\u68C0\u7D22" : "\u7ED9\u8FD9\u4E2A\u60F3\u6CD5\u8D77\u4E2A\u540D\u5B57";
   const bylineMeta = (current.createdBy ? `<span class="byline-origin" title="AI \u52A9\u624B\u901A\u8FC7 MCP \u6392\u8FDB\u6765\u7684\u6587\u7AE0\uFF0C\u53D1\u5E03\u524D\u770B\u4E00\u773C">\u6765\u81EA ${esc2(current.createdBy)}</span> \xB7 ` : "") + (/* @__PURE__ */ new Date()).toLocaleDateString("zh-CN");
-  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="\u52A0\u7C97">${I.bold()}</button><button data-fmt="italic" title="\u659C\u4F53">${I.italic()}</button><button data-fmt="heading1" title="\u4E00\u7EA7\u6807\u9898">${I.h1()}</button><button data-fmt="heading" title="\u4E8C\u7EA7\u6807\u9898">${I.h2()}</button><button data-fmt="bulletList" title="\u5217\u8868">${I.list()}</button><button data-fmt="blockquote" title="\u5F15\u7528">${I.quote()}</button><button id="image" title="\u63D2\u5165\u56FE\u7247">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="\u6587\u7AE0\u5206\u7EC4" title="\u5206\u7EC4\u5F71\u54CD\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="\u5BA1\u9605" aria-haspopup="true" aria-expanded="false">${I.eye()} \u5BA1\u9605</button><div class="selection-bar" hidden><span id="selection-label">\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572</span><button id="tag-selection">${I.tags()} \u5F15\u7528\u9009\u6BB5</button></div></div><button id="focus" title="\u4E13\u6CE8">${I.focus()} \u4E13\u6CE8</button><button id="article-materials" title="\u672C\u6587\u7D20\u6750">${I.library()} \u7D20\u6750</button></div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">\u5BA1\u9605\u4E2D</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">\u5168\u90E8\u63A5\u53D7</button><button type="button" data-inline="reject-all">\u5168\u90E8\u62D2\u7EDD</button><button type="button" data-inline="finish" class="primary">\u5B8C\u6210</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc2(titlePlaceholder)}" aria-label="\u6807\u9898" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD</span></button></div></div>`;
+  $("#main").innerHTML = `<header><div class="header-lead"><h1 class="dashboard-tagline">${esc2(draftDisplayTitle(current.title))}</h1></div><div class="header-actions"><div class="save-split" id="save-split"><button type="button" id="save-version">\u4FDD\u5B58</button><button type="button" id="version-menu" aria-label="\u7248\u672C\u5386\u53F2" aria-haspopup="true" aria-expanded="false">${I.chevronDown({ size: 14 })}</button></div>${previewBtn}<button id="finalize" class="primary">\u53D1\u5E03</button></div></header><div class="workspace"><div class="paper-stage"><section class="paper-wrap"><div class="paper-meta-dock"><div class="paper-meta-stack"><aside id="article-outline" class="article-outline" hidden></aside><div class="paper-meta byline" aria-label="\u6587\u7AE0\u4FE1\u606F">${bylineMeta} <span id="wordcount">${fmtCount(current.body.length)} \u5B57</span><span id="saved" hidden></span></div></div></div><div class="formatbar"><div class="formatbar-edit-tools"><button data-fmt="bold" title="\u52A0\u7C97">${I.bold()}</button><button data-fmt="italic" title="\u659C\u4F53">${I.italic()}</button><button data-fmt="heading1" title="\u4E00\u7EA7\u6807\u9898">${I.h1()}</button><button data-fmt="heading" title="\u4E8C\u7EA7\u6807\u9898">${I.h2()}</button><button data-fmt="bulletList" title="\u5217\u8868">${I.list()}</button><button data-fmt="blockquote" title="\u5F15\u7528">${I.quote()}</button><button id="image" title="\u63D2\u5165\u56FE\u7247">${I.image()}</button></div><span class="formatbar-spacer"></span><div class="formatbar-edit-tools formatbar-edit-end"><select id="article-group" class="article-group-inline" aria-label="\u6587\u7AE0\u5206\u7EC4" title="\u5206\u7EC4\u5F71\u54CD\u672C\u5730\u540C\u6B65\u9ED8\u8BA4\u8DEF\u5F84">${groupOptionsHtml(state, current.group)}</select><div class="review-menu"><button type="button" id="toggle-review" title="\u5BA1\u9605" aria-haspopup="true" aria-expanded="false">${I.eye()} \u5BA1\u9605</button><div class="selection-bar" hidden><span id="selection-label">\u9009\u4E2D\u6B63\u6587\uFF0C\u8BA9 AI \u5E2E\u4F60\u63A8\u6572</span><button id="tag-selection">${I.tags()} \u5F15\u7528\u9009\u6BB5</button></div></div><button id="focus" title="\u4E13\u6CE8">${I.focus()} \u4E13\u6CE8</button><button id="article-materials" title="\u672C\u6587\u7D20\u6750">${I.library()} \u7D20\u6750</button>${attachmentsButtonHtml(articleHasImages(current))}</div><div class="formatbar-review-tools" hidden><span class="formatbar-review-tag" aria-live="polite">\u5BA1\u9605\u4E2D</span><span class="formatbar-review-spacer"></span><button type="button" data-inline="accept-all">\u5168\u90E8\u63A5\u53D7</button><button type="button" data-inline="reject-all">\u5168\u90E8\u62D2\u7EDD</button><button type="button" data-inline="finish" class="primary">\u5B8C\u6210</button></div></div><article class="paper"><textarea id="title" rows="1" placeholder="${esc2(titlePlaceholder)}" aria-label="\u6807\u9898" spellcheck="false"></textarea><div id="editor"></div></article></section><div class="aster-dock">${asterHtml({ size: 48, state: "idle" })}</div></div><div id="selection-float" class="selection-float" hidden><button type="button" id="selection-float-add">${I.chat({ size: 14 })}<span>\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD</span></button></div></div>`;
   unmountAster = mountAster($("#toggle-assistant"));
   syncAsterFace();
   const onSelectionScroll = () => {
@@ -35357,6 +35488,16 @@ function renderWriteInner() {
           selectionDragging = false;
           if (editor) placeSelectionFloat(editor);
           return false;
+        },
+        copy(view, event) {
+          const node = view.state.selection.node;
+          if (node?.type.name !== "image" || !isLocalImageSrc(node.attrs.src))
+            return false;
+          event.preventDefault();
+          copyImage(node.attrs.src, { api }).catch(
+            (e) => toastError(e, "\u590D\u5236\u56FE\u7247\u5931\u8D25")
+          );
+          return true;
         }
       },
       handlePaste(view, event) {
@@ -35365,28 +35506,10 @@ function renderWriteInner() {
         );
         if (!item) return false;
         const f = item.getAsFile();
-        const imageDoc = current, imageEditor = editor;
-        f.arrayBuffer().then(async (b) => {
-          try {
-            sync();
-            if (!await persist()) return;
-            const src = assetUrl(
-              await api("image", {
-                articleId: imageDoc.id,
-                bytes: Array.from(new Uint8Array(b)),
-                type: f.type
-              })
-            );
-            if (current === imageDoc && editor === imageEditor)
-              editor.chain().focus().setImage({ src }).run();
-            else {
-              imageDoc.body += "\n\n![\u56FE\u7247](" + src + ")";
-              await persist();
-            }
-          } catch (e) {
-            toastError(e, "\u63D2\u5165\u56FE\u7247\u5931\u8D25");
-          }
-        });
+        if (f)
+          insertArticleImages([f]).catch(
+            (e) => toastError(e, "\u63D2\u5165\u56FE\u7247\u5931\u8D25")
+          );
         return true;
       }
     }
@@ -35399,6 +35522,13 @@ function renderWriteInner() {
   window.addEventListener("scroll", onSelectionScroll, true);
   window.addEventListener("resize", onSelectionScroll);
   window.addEventListener("resize", fitTitle);
+  bindImageDrop($(".paper-wrap"), {
+    drop: (files, pos) => insertArticleImages(files, pos),
+    positionAt: (x, y) => editor.view.posAtCoords({ left: x, top: y })?.pos ?? null,
+    toast,
+    hideToast,
+    fail: (e) => toastError(e, "\u63D2\u5165\u56FE\u7247\u5931\u8D25")
+  });
   $("#article-materials").onclick = () => {
     if (assistantOpen && railMode === "materials") {
       assistantOpen = false;
@@ -35407,6 +35537,7 @@ function renderWriteInner() {
     }
     openArticleMaterials();
   };
+  bindAttachmentsButton(document, { id: current.id, title: current.title }, { api });
   $("#title").value = current.title;
   $("#title").oninput = (e) => {
     current.title = e.target.value;
@@ -35478,14 +35609,7 @@ function renderWriteInner() {
         imagePayload = { ...imagePayload, ...picked };
       }
       const src = assetUrl(await api("image", imagePayload));
-      if (src) {
-        if (current === imageDoc && editor === imageEditor)
-          editor.chain().focus().setImage({ src }).run();
-        else {
-          imageDoc.body += "\n\n![\u56FE\u7247](" + src + ")";
-          await persist();
-        }
-      }
+      if (src) await placeArticleImages(imageDoc, imageEditor, [src]);
     } catch (e) {
       toastError(e, "\u63D2\u5165\u56FE\u7247\u5931\u8D25");
     }

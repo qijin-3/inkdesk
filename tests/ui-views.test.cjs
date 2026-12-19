@@ -1228,3 +1228,28 @@ test("libraryHtml：草稿带账号名时筛选里显示「账号 · 标题」�
     ],
   );
 });
+
+test("attachmentsButtonHtml：文章里有图才出「附件」按钮（带图标和说明）；网页版打不开本地路径，不显示", async () => {
+  const { attachmentsButtonHtml, articleHasImages } = await load("ui/attachments.js", "ui-views-attachments.test.cjs");
+  assert.equal(articleHasImages({ body: "正文\n\n![图片](inkasset://vault/a.png)" }), true);
+  // 文件找不到时图片引用保持 ![[..]] 原样
+  assert.equal(articleHasImages({ body: "正文\n\n![[Attachment/a/x.png]]" }), true);
+  // 编辑中的文章以编辑器快照为准：刚插的图还没写回正文
+  assert.equal(articleHasImages({ body: "正文", richHTML: '<p>正文</p><img src="x">' }), true);
+  assert.equal(articleHasImages({ body: "只有文字 ![不是图片" }), false);
+  assert.equal(articleHasImages({ body: "", richHTML: "<p></p>" }), false);
+  assert.equal(articleHasImages(undefined), false);
+  const html = attachmentsButtonHtml(true);
+  assert.match(
+    html,
+    /^<button type="button" id="open-attachments" title="在访达中打开这篇文章的附件文件夹">/,
+  );
+  assert.match(html, /<svg[\s\S]*<\/svg> 附件<\/button>$/);
+  assert.equal(attachmentsButtonHtml(false), "", "没有图的文章不显示");
+  global.window = { desk: { web: true } };
+  try {
+    assert.equal(attachmentsButtonHtml(true), "");
+  } finally {
+    delete global.window;
+  }
+});
