@@ -93,6 +93,7 @@ import {
   attachmentsButtonHtml,
   articleHasImages,
   bindAttachmentsButton,
+  bindAttachmentsOrganizer,
   mountAttachmentsButton,
 } from "./ui/attachments.js";
 import {
@@ -5234,6 +5235,7 @@ async function renderMaterials() {
     $("#published-drawer")?.remove();
     renderMaterials();
   };
+  bindAttachmentsOrganizer($("#attachments-organize"), { account: all ? undefined : account, all, accounts: accountList() }, { api, apply: applyAccountState });
   bindLibraryHeader($("#main"), {
     tab: (key) => {
       materialsTab = key;

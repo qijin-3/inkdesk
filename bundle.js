@@ -6533,10 +6533,10 @@ var Fitter = class {
       this.placed = addToFragment(this.placed, this.frontier.length, add);
   }
 };
-function dropFromFragment(fragment, depth, count) {
+function dropFromFragment(fragment, depth, count2) {
   if (depth == 0)
-    return fragment.cutByIndex(count, fragment.childCount);
-  return fragment.replaceChild(0, fragment.firstChild.copy(dropFromFragment(fragment.firstChild.content, depth - 1, count)));
+    return fragment.cutByIndex(count2, fragment.childCount);
+  return fragment.replaceChild(0, fragment.firstChild.copy(dropFromFragment(fragment.firstChild.content, depth - 1, count2)));
 }
 function addToFragment(fragment, depth, content) {
   if (depth == 0)
@@ -6578,10 +6578,10 @@ function definesContent(type) {
   return type.spec.defining || type.spec.definingForContent;
 }
 function maxOpen(frag, side) {
-  for (let count = 0; ; count++) {
+  for (let count2 = 0; ; count2++) {
     let ch = side < 0 ? frag.firstChild : frag.lastChild;
     if (!ch || ch.isAtom)
-      return count;
+      return count2;
     frag = ch.content;
   }
 }
@@ -23823,12 +23823,12 @@ var Branch = class _Branch {
     return branch;
   }
   emptyItemCount() {
-    let count = 0;
+    let count2 = 0;
     this.items.forEach((item) => {
       if (!item.step)
-        count++;
+        count2++;
     });
-    return count;
+    return count2;
   }
   // Compressing a branch means rewriting it to push the air (map-only
   // items) out. During collaboration, these naturally accumulate
@@ -27527,8 +27527,8 @@ function extend(destination) {
   }
   return destination;
 }
-function repeat(character, count) {
-  return Array(count + 1).join(character);
+function repeat(character, count2) {
+  return Array(count2 + 1).join(character);
 }
 function trimLeadingNewlines(string) {
   return string.replace(/^\n*/, "");
@@ -29101,7 +29101,7 @@ function gridHtml(model, view) {
 function dayPopHtml(day, view, canPick) {
   const planned = day.items.filter((it) => it.kind === "planned");
   const published = day.items.filter((it) => it.kind === "published");
-  const count = [
+  const count2 = [
     planned.length && `${fmtCount(planned.length)} \u7BC7\u8BA1\u5212`,
     published.length && `${fmtCount(published.length)} \u7BC7\u5DF2\u53D1\u5E03`
   ].filter(Boolean).join(" \xB7 ");
@@ -29113,7 +29113,7 @@ function dayPopHtml(day, view, canPick) {
   }).join("");
   const done = published.map((it) => `<div class="cal-row">${chipHtml(it, "published", view)}</div>`).join("");
   const body = rows && done ? `${rows}<div class="cal-day-group-title">\u5DF2\u53D1\u5E03</div>${done}` : rows || done || '<p class="cal-empty">\u8FD8\u6CA1\u6709\u5B89\u6392</p>';
-  return `<div class="cal-day-title"><strong>${(0, import_calendar3.monthDay)(day.date)}</strong><span>\u5468${import_calendar3.WEEKDAYS[day.weekday]}</span>${count ? `<span class="cal-count">${count}</span>` : ""}</div>${body}${canPick ? '<div class="cal-day-actions"><button type="button" data-cal-pick>\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929</button></div>' : ""}`;
+  return `<div class="cal-day-title"><strong>${(0, import_calendar3.monthDay)(day.date)}</strong><span>\u5468${import_calendar3.WEEKDAYS[day.weekday]}</span>${count2 ? `<span class="cal-count">${count2}</span>` : ""}</div>${body}${canPick ? '<div class="cal-day-actions"><button type="button" data-cal-pick>\u9009\u4E00\u7BC7\u8349\u7A3F\u6392\u5230\u8FD9\u5929</button></div>' : ""}`;
 }
 function trayHtml(model, view) {
   const list2 = model.unscheduled;
@@ -29404,7 +29404,7 @@ function cleanUrl(href) {
   }
   return href;
 }
-function splitCells(tableRow, count) {
+function splitCells(tableRow, count2) {
   const row = tableRow.replace(other.findPipe, (match, offset, str) => {
     let escaped = false;
     let curr = offset;
@@ -29422,11 +29422,11 @@ function splitCells(tableRow, count) {
   if (cells.length > 0 && !cells.at(-1)?.trim()) {
     cells.pop();
   }
-  if (count) {
-    if (cells.length > count) {
-      cells.splice(count);
+  if (count2) {
+    if (cells.length > count2) {
+      cells.splice(count2);
     } else {
-      while (cells.length < count) cells.push("");
+      while (cells.length < count2) cells.push("");
     }
   }
   for (; i < cells.length; i++) {
@@ -32792,6 +32792,176 @@ function bindAttachmentsButton(root2, ref2, deps) {
     }
   };
 }
+var ORGANIZE_BUTTON = `<button type="button" id="attachments-organize" title="\u68C0\u67E5\u9644\u4EF6\u5E93\uFF1A\u5408\u5E76\u5206\u6563\u7684\u56FE\u7247\uFF0C\u6E05\u7406\u6CA1\u88AB\u7528\u5230\u7684">${I.folder()} \u6574\u7406\u9644\u4EF6</button>`;
+var organizerButtonHtml = () => ORGANIZE_BUTTON;
+var count = (n, unit) => `${fmtCount(n)} ${unit}`;
+var quoted = (name) => `\u300C${esc2(name)}\u300D`;
+var folderName = (folder) => folder === "Attachment" ? "\u6CA1\u653E\u8FDB\u6587\u4EF6\u5939\u7684\u56FE\u7247" : folder.split("/").pop();
+function organizerDialogHtml(report, a) {
+  const { scattered, unused, empty: empty2 } = report;
+  const owner = (id) => a.all && a.accounts?.length ? `<em>${esc2(
+    accountOf(a.accounts, id)?.label || accountLabelOf(a.accounts, id)
+  )}</em>` : "";
+  const parts = [];
+  if (a.loading) parts.push('<p class="muted">\u6B63\u5728\u68C0\u67E5\u9644\u4EF6\u5E93\u2026</p>');
+  if (a.error)
+    parts.push(
+      `<p class="attachments-organizer-result">${esc2(a.error)}</p>`
+    );
+  if (a.result)
+    parts.push(
+      `<p class="attachments-organizer-result">${esc2(a.result)}</p>`
+    );
+  if (!a.loading && !a.error && !scattered.length && !unused.count && !empty2.length)
+    parts.push("<p>\u9644\u4EF6\u5F88\u6574\u9F50\uFF1A\u6CA1\u6709\u5206\u6563\u7684\u56FE\u7247\uFF0C\u4E5F\u6CA1\u6709\u6CA1\u7528\u5230\u7684\u56FE\u7247\u3002</p>");
+  if (scattered.length) {
+    const rows = scattered.map(
+      (s) => `<li><strong>${owner(s.account)}\u300A${esc2(s.title)}\u300B</strong><span>${s.folders.map((f) => `${quoted(folderName(f.folder))}${count(f.count, "\u5F20")}`).join("\u3001")} \u2192 \u90FD\u653E\u5230${quoted(folderName(s.target))}${s.staying?.length ? `\uFF08${s.staying.map(
+        (x) => `${quoted(folderName(x.folder))}${count(x.count, "\u5F20")}`
+      ).join("\u3001")}\u548C\u522B\u7684\u6587\u7AE0\u5171\u7528\uFF0C\u7559\u5728\u539F\u5904\uFF09` : ""}</span></li>`
+    ).join("");
+    parts.push(
+      `<section class="attachments-organizer-section"><h3>\u56FE\u7247\u5206\u6563\u5728\u591A\u4E2A\u6587\u4EF6\u5939\u7684\u6587\u7AE0 <span>${count(scattered.length, "\u7BC7")}</span></h3><ul class="attachments-organizer-list">${rows}</ul></section>`
+    );
+  }
+  if (unused.count || empty2.length) {
+    const head = (text, detail) => `<h3>${text} <span>${detail}</span></h3>`;
+    const inner = [];
+    if (unused.count) {
+      const rows = unused.folders.map(
+        (g) => `<li><span class="attachments-organizer-thumbs">${g.srcs.map((s) => `<img src="${esc2(assetUrl(s))}" alt="">`).join("")}</span><span>${quoted(folderName(g.folder))}<em>${count(g.count, "\u5F20")} \xB7 ${fmtBytes(g.bytes)}</em></span></li>`
+      ).join("");
+      inner.push(
+        `${head("\u6CA1\u88AB\u7528\u5230\u7684\u56FE\u7247", `${count(unused.count, "\u5F20")} \xB7 ${fmtBytes(unused.bytes)}`)}<ul class="attachments-organizer-folders">${rows}</ul>`
+      );
+    }
+    if (empty2.length)
+      inner.push(
+        `${head("\u7A7A\u6587\u4EF6\u5939", count(empty2.length, "\u4E2A"))}<p class="attachments-organizer-empty">${empty2.map((f) => quoted(folderName(f))).join("\u3001")}</p>`
+      );
+    parts.push(
+      `<section class="attachments-organizer-section">${inner.join("")}<p class="muted">${a.web ? "\u7F51\u9875\u7248\u4E0D\u80FD\u79FB\u5230\u5E9F\u7EB8\u7BD3\uFF0C\u8BF7\u5728\u684C\u9762\u7AEF\u6E05\u7406\u3002" : "\u73B0\u6709\u7684\u6587\u7AE0\u548C\u7B14\u8BB0\u90FD\u6CA1\u6709\u5F15\u7528\u5B83\u4EEC\uFF08\u65E7\u7248\u672C\u5FEB\u7167\u4E0D\u7B97\uFF09\u3002\u6E05\u7406\u65F6\u79FB\u5230\u5E9F\u7EB8\u7BD3\uFF0C\u9700\u8981\u65F6\u53EF\u4EE5\u627E\u56DE\u3002"}</p></section>`
+    );
+  }
+  const disabled = a.busy ? " disabled" : "";
+  return `<div class="dialog attachments-organizer"><h2>\u6574\u7406\u9644\u4EF6</h2><p class="attachments-organizer-scope">\u8303\u56F4\uFF1A${esc2(a.scopeLabel)}\u3002\u9644\u4EF6\u5E93\u662F\u6240\u6709\u8D26\u53F7\u5171\u7528\u7684\uFF0C\u6CA1\u88AB\u7528\u5230\u7684\u56FE\u7247\u6309\u6574\u4E2A\u9644\u4EF6\u5E93\u7B97\u3002</p><div class="attachments-organizer-body" aria-live="polite">${parts.join("")}</div><div class="row"><button type="button" id="attachments-organizer-close"${disabled}>\u5173\u95ED</button>` + // 网页版没有废纸篓，清理只在桌面端做
+  ((unused.count || empty2.length) && !a.web ? `<button type="button" id="attachments-organizer-clean"${disabled}>\u6E05\u7406\u6CA1\u7528\u5230\u7684\u56FE\u7247</button>` : "") + (scattered.length ? `<button type="button" class="primary" id="attachments-organizer-merge"${disabled}>\u5408\u5E76\u5230\u540C\u4E00\u6587\u4EF6\u5939</button>` : "") + `</div></div>`;
+}
+function organizerResultText(result) {
+  if (result.action === "merge") {
+    if (!result.moved) return "\u6CA1\u6709\u8981\u5408\u5E76\u7684\u56FE\u7247";
+    return `\u5DF2\u628A ${count(result.articles, "\u7BC7\u6587\u7AE0\u7684")} ${count(result.moved, "\u5F20\u56FE\u7247")}\u5408\u5E76\u5230\u540C\u4E00\u6587\u4EF6\u5939` + (result.pruned?.length ? `\uFF0C${count(result.pruned.length, "\u4E2A\u7A7A\u51FA\u6765\u7684\u6587\u4EF6\u5939")}\u5DF2\u5220\u6389` : "");
+  }
+  const moved = [
+    result.images ? count(result.images, "\u5F20\u56FE\u7247") : "",
+    result.folders ? count(result.folders, "\u4E2A\u6587\u4EF6\u5939") : ""
+  ].filter(Boolean);
+  const done = moved.length ? `\u5DF2\u628A ${moved.join("\u3001")}\u79FB\u5230\u5E9F\u7EB8\u7BD3` : "\u6CA1\u6709\u8981\u6E05\u7406\u7684";
+  return result.errors?.length ? `${done}\uFF1B\u6709 ${count(result.errors.length, "\u9879")}\u6CA1\u79FB\u8FC7\u53BB\uFF0C\u53EF\u4EE5\u518D\u8BD5\u4E00\u6B21` : done;
+}
+function bindAttachmentsOrganizer(button, scope, deps) {
+  if (!button) return;
+  const web = (deps.isWeb || isWeb)();
+  const accounts = scope.accounts || [];
+  const data = scope.account ? { account: scope.account } : {};
+  button.onclick = async () => {
+    $("#attachments-organizer")?.remove();
+    const m = document.createElement("div");
+    m.id = "attachments-organizer";
+    m.className = "modal";
+    document.body.append(m);
+    const view = {
+      loading: true,
+      busy: false,
+      result: "",
+      error: "",
+      web,
+      all: scope.all,
+      accounts,
+      scopeLabel: scope.account ? accountOf(accounts, scope.account)?.label || accountLabelOf(accounts, scope.account) : "\u5168\u90E8\u8D26\u53F7"
+    };
+    let report = {
+      scattered: [],
+      unused: { count: 0, bytes: 0, folders: [] },
+      empty: []
+    };
+    function close2() {
+      if (view.busy) return;
+      document.removeEventListener("keydown", onKey);
+      m.remove();
+    }
+    function onKey(e) {
+      if (e.key !== "Escape" || document.querySelector(".modal:not(#attachments-organizer)"))
+        return;
+      e.preventDefault();
+      close2();
+    }
+    const focusAction = () => $(
+      report.scattered.length ? "#attachments-organizer-merge" : report.unused.count || report.empty.length ? "#attachments-organizer-clean" : "#attachments-organizer-close",
+      m
+    )?.focus();
+    const draw = () => {
+      m.innerHTML = organizerDialogHtml(report, view);
+      const on = (selector, handler) => {
+        const b = $(selector, m);
+        if (b) b.onclick = handler;
+      };
+      on("#attachments-organizer-close", close2);
+      on("#attachments-organizer-merge", () => run3("merge", "\u5408\u5E76"));
+      on("#attachments-organizer-clean", () => run3("clean", "\u6E05\u7406"));
+    };
+    const check = async () => {
+      view.loading = true;
+      view.error = "";
+      draw();
+      try {
+        report = await deps.api("attachments-scan", data);
+      } catch (e) {
+        view.error = "\u68C0\u67E5\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002";
+        console.error(e);
+      }
+      view.loading = false;
+      draw();
+    };
+    const run3 = async (action, verb) => {
+      if (view.busy) return;
+      if (action === "clean" && !web) {
+        const what = [
+          report.unused.count ? count(report.unused.count, "\u5F20\u56FE\u7247") : "",
+          report.empty.length ? count(report.empty.length, "\u4E2A\u7A7A\u6587\u4EF6\u5939") : ""
+        ].filter(Boolean).join("\u3001");
+        if (!await askConfirm(
+          "\u6E05\u7406\u6CA1\u7528\u5230\u7684\u56FE\u7247\uFF1F",
+          `\u628A ${what}\u79FB\u5230\u5E9F\u7EB8\u7BD3\u3002\u9700\u8981\u65F6\u53EF\u4EE5\u4ECE\u5E9F\u7EB8\u7BD3\u627E\u56DE\u3002`
+        ))
+          return;
+      }
+      view.busy = true;
+      view.result = `\u6B63\u5728${verb}\u2026`;
+      view.error = "";
+      draw();
+      try {
+        const out = await deps.api("attachments-organize", { ...data, action });
+        await deps.apply(out);
+        view.result = organizerResultText(out.result);
+        report = await deps.api("attachments-scan", data);
+      } catch (e) {
+        view.result = "";
+        toastError(e, `${verb}\u5931\u8D25`);
+      }
+      view.busy = false;
+      draw();
+      focusAction();
+    };
+    m.addEventListener("click", (e) => {
+      if (e.target === m) close2();
+    });
+    document.addEventListener("keydown", onKey);
+    draw();
+    await check();
+    focusAction();
+  };
+}
 
 // ui/editor-images.js
 async function imageFilePayload(file, pathForFile) {
@@ -33023,7 +33193,7 @@ function libraryHtml({
     ...drafts.map((d) => [d.id, d.accountName ? `${d.accountName} \xB7 ${d.title}` : d.title])
   ];
   const value = isImages ? imageFilter : fileFilter;
-  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7D20\u6750\u5E93</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="\u7D20\u6750\u5E93\u5206\u680F">${seg("images", "\u914D\u56FE", images.length)}${seg("files", "\u7D20\u6750", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "\u6309\u6587\u7AE0\u7B5B\u9009\u914D\u56FE" : "\u6309\u6587\u7AE0\u7B5B\u9009\u7D20\u6750"}">${options2.map(([v, label], i) => `<option value="${esc2(v)}"${i > 0 && v === value ? " selected" : ""}>${esc2(label)}</option>`).join("")}</select>${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} \u4E0A\u4F20\u7D20\u6750</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">\u7D20\u6750\u5E93</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="\u7D20\u6750\u5E93\u5206\u680F">${seg("images", "\u914D\u56FE", images.length)}${seg("files", "\u7D20\u6750", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "\u6309\u6587\u7AE0\u7B5B\u9009\u914D\u56FE" : "\u6309\u6587\u7AE0\u7B5B\u9009\u7D20\u6750"}">${options2.map(([v, label], i) => `<option value="${esc2(v)}"${i > 0 && v === value ? " selected" : ""}>${esc2(label)}</option>`).join("")}</select>${isImages ? organizerButtonHtml() : ""}${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} \u4E0A\u4F20\u7D20\u6750</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
 }
 function libraryNoticeHtml(text, opts = {}) {
   return `<div class="empty-state">${opts.image ? '<img src="assets/empty-materials.png" alt="" class="empty-state-img">' : ""}<p class="empty-state-text">${esc2(text)}</p>${opts.retry ? '<button type="button" class="ghost" data-lib-retry>\u91CD\u8BD5</button>' : ""}</div>`;
@@ -34587,12 +34757,12 @@ async function createDraftFolder() {
 }
 async function deleteDraftFolder(name) {
   if (!account || !name) return;
-  const count = state.documents.filter(
+  const count2 = state.documents.filter(
     (d) => sameAccount(d.account, account) && d.status !== "final" && d.status !== "archive" && draftProjectOf(d) === name
   ).length;
-  const ok = count ? await askConfirm(
+  const ok = count2 ? await askConfirm(
     "\u5220\u9664\u6587\u4EF6\u5939",
-    `\u300C${name}\u300D\u5185\u6709 ${fmtCount(count)} \u7BC7\u8349\u7A3F\u3002\u5220\u9664\u6587\u4EF6\u5939\u5C06\u540C\u65F6\u6E05\u9664\u5176\u4E2D\u5168\u90E8\u6587\u4EF6\uFF0C\u4E14\u4E0D\u53EF\u6062\u590D\u3002\u786E\u5B9A\u7EE7\u7EED\uFF1F`
+    `\u300C${name}\u300D\u5185\u6709 ${fmtCount(count2)} \u7BC7\u8349\u7A3F\u3002\u5220\u9664\u6587\u4EF6\u5939\u5C06\u540C\u65F6\u6E05\u9664\u5176\u4E2D\u5168\u90E8\u6587\u4EF6\uFF0C\u4E14\u4E0D\u53EF\u6062\u590D\u3002\u786E\u5B9A\u7EE7\u7EED\uFF1F`
   ) : await askConfirm("\u5220\u9664\u6587\u4EF6\u5939", `\u786E\u5B9A\u5220\u9664\u7A7A\u6587\u4EF6\u5939\u300C${name}\u300D\uFF1F`);
   if (!ok) return;
   sync();
@@ -34610,7 +34780,7 @@ async function deleteDraftFolder(name) {
     dirty = false;
     pending = null;
     render2();
-    toast(count ? `\u5DF2\u5220\u9664\u6587\u4EF6\u5939\u53CA ${fmtCount(count)} \u7BC7\u8349\u7A3F` : "\u5DF2\u5220\u9664\u6587\u4EF6\u5939");
+    toast(count2 ? `\u5DF2\u5220\u9664\u6587\u4EF6\u5939\u53CA ${fmtCount(count2)} \u7BC7\u8349\u7A3F` : "\u5DF2\u5220\u9664\u6587\u4EF6\u5939");
   } catch (e) {
     toastError(e, "\u5220\u9664\u5931\u8D25");
   }
@@ -38196,6 +38366,7 @@ async function renderMaterials() {
     $("#published-drawer")?.remove();
     renderMaterials();
   };
+  bindAttachmentsOrganizer($("#attachments-organize"), { account: all ? void 0 : account, all, accounts: accountList() }, { api, apply: applyAccountState });
   bindLibraryHeader($("#main"), {
     tab: (key) => {
       materialsTab = key;

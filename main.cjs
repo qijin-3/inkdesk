@@ -5,6 +5,7 @@ const {
   dialog,
   clipboard,
   ClipboardItem,
+  shell,
   nativeImage,
   protocol,
   net,
@@ -119,6 +120,8 @@ app.whenReady().then(() => {
       }
     }
   };
+  // 清理附件时把文件移到废纸篓（见 core/attachments.cjs）。用到时才取 shell 上的方法，界面脚本里可以换掉
+  desk.trash = (abs) => shell.trashItem(abs);
   desk.onMcpChange = (e) => {
     for (const w of BrowserWindow.getAllWindows()) {
       try {
@@ -209,6 +212,8 @@ const passthrough = new Set([
   "vault-reveal",
   "vault-open",
   "attachments-open",
+  "attachments-scan",
+  "attachments-organize",
   "to-draft",
   "finalize",
   "published-backup",

@@ -3,6 +3,7 @@ const Agents = require("./core/agents.cjs");
 const State = require("./core/state.cjs");
 const Materials = require("./core/materials.cjs");
 const Groups = require("./core/groups.cjs");
+const Attachments = require("./core/attachments.cjs");
 const Notes = require("./core/notes.cjs");
 const McpServer = require("./core/mcp-server.cjs");
 
@@ -25,6 +26,8 @@ class DeskCore {
     this.onAgentProgress = null;
     this.onAgentEvent = null;
     this.onMcpChange = null;
+    /** 把文件或文件夹移到废纸篓：桌面端由 main.cjs 挂上（Electron 的 shell），网页版没有。见 core/attachments.cjs */
+    this.trash = null;
     /** MCP 的设置与运行期状态，见 core/mcp.cjs 的 initRuntime */
     this.mcp = null;
     /** @type {Record<string, { token?: string, expiresAt?: number }>} appId → token cache */
@@ -77,6 +80,8 @@ class DeskCore {
   backupPublished(rel, destDir) { return Groups.backupPublished(this, rel, destDir); }
   openVaultFile(rel, mode) { return Groups.openVaultFile(this, rel, mode); }
   openAttachmentFolder(data) { return Groups.openAttachmentFolder(this, data); }
+  scanAttachments(data) { return Attachments.scan(this, data); }
+  organizeAttachments(data) { return Attachments.organize(this, data); }
   archiveRecords(rel) { return Groups.archiveRecords(this, rel); }
 
   listMaterials(data) { return Materials.listMaterials(this, data); }

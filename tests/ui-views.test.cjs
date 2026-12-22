@@ -1253,3 +1253,163 @@ test("attachmentsButtonHtml：文章里有图才出「附件」按钮（带图�
     delete global.window;
   }
 });
+
+test("organizerButtonHtml / libraryHtml：素材库「配图」栏的标题栏带「整理附件」按钮，「素材」栏没有", async () => {
+  const { organizerButtonHtml } = await load("ui/attachments.js", "ui-views-attachments.test.cjs");
+  assert.match(organizerButtonHtml(), /^<button type="button" id="attachments-organize"[^>]*><svg[\s\S]*<\/svg> 整理附件<\/button>$/);
+  const { libraryHtml } = await load("ui/materials-view.js", "ui-views-attachments-library.test.cjs");
+  const base = { tab: "images", images: [], drafts: [], imageFilter: "", fileFilter: "all", fileCount: 0, hasUploadTarget: false };
+  const images = libraryHtml(base);
+  assert.match(images, /id="library-filter"[\s\S]*id="attachments-organize"/, "按钮排在筛选下拉之后");
+  assert.equal(libraryHtml({ ...base, tab: "files" }).includes("attachments-organize"), false);
+});
+
+test("attachmentsOrganizerHtml：检查结果分两块列出来，各带一个动作；都整齐时只说一句", async () => {
+  const { attachmentsOrganizerHtml } = await load("ui/attachments.js", "ui-views-attachments.test.cjs");
+  const messy = {
+    scattered: [
+      {
+        path: "A/02_Drafts/甲.md",
+        account: "A",
+        title: "<b>甲</b>",
+        target: "Attachment/早",
+        folders: [
+          { folder: "Attachment/早", count: 2 },
+          { folder: "Attachment/晚", count: 1 },
+        ],
+      },
+    ],
+    unused: {
+      count: 5,
+      bytes: 3 * 1024 * 1024,
+      folders: [
+        {
+          folder: "Attachment/旧标题",
+          name: "旧标题",
+          count: 4,
+          bytes: 3 * 1024 * 1024,
+          samples: ["Attachment/旧标题/a.png", "Attachment/旧标题/b.png"],
+          srcs: [
+            "inkasset://vault/Attachment%2F%E6%97%A7%E6%A0%87%E9%A2%98%2Fa.png",
+            "inkasset://vault/Attachment%2F%E6%97%A7%E6%A0%87%E9%A2%98%2Fb.png",
+          ],
+        },
+        {
+          folder: "Attachment",
+          name: "",
+          count: 1,
+          bytes: 12,
+          samples: ["Attachment/x.png"],
+          srcs: ["inkasset://vault/Attachment%2Fx.png"],
+        },
+      ],
+    },
+    empty: ["Attachment/空的"],
+  };
+  const html = attachmentsOrganizerHtml(messy, { scopeLabel: "Q.Jin", web: false });
+  assert.match(html, /^<div class="modal" id="attachments-organizer"><div class="dialog attachments-organizer"><h2>整理附件<\/h2>/);
+  assert.match(html, /范围：Q\.Jin。附件库是所有账号共用的/);
+  assert.match(html, /图片分散在多个文件夹的文章[\s\S]*?《&lt;b&gt;甲&lt;\/b&gt;》[\s\S]*?「早」2 张、「晚」1 张 → 都放到「早」/);
+  assert.match(html, /没被用到的图片[\s\S]*?5 张 · 3\.0 MB/);
+  assert.match(html, /「旧标题」[\s\S]*?4 张 · 3\.0 MB/);
+  assert.match(html, /没放进文件夹[\s\S]*?1 张/);
+  assert.match(
+    html,
+    /<img src="inkasset:\/\/vault\/Attachment%2F%E6%97%A7%E6%A0%87%E9%A2%98%2Fa\.png" alt=""/,
+    "缩略图地址交给 assetUrl 按环境换",
+  );
+  assert.match(html, /空文件夹 <span>1 个<\/span>/);
+  assert.match(html, /移到废纸篓[\s\S]*可以找回/);
+  // 和别的文章共用、留在原处的图单独说明
+  const staying = attachmentsOrganizerHtml(
+    { ...messy, scattered: [{ ...messy.scattered[0], staying: [{ folder: "Attachment/共用的", count: 1 }] }] },
+    { scopeLabel: "全部账号", web: false },
+  );
+  assert.match(staying, /都放到「早」（「共用的」1 张和别的文章共用，留在原处）/);
+  assert.match(html, /id="attachments-organizer-merge"[^>]*>合并到同一文件夹</);
+  assert.match(html, /id="attachments-organizer-clean"[^>]*>清理没用到的图片</);
+  assert.match(html, /id="attachments-organizer-close"[^>]*>关闭</);
+  // 只有一种事情可做时只出那一个动作
+  const onlyUnused = attachmentsOrganizerHtml({ ...messy, scattered: [] }, { scopeLabel: "全部账号", web: false });
+  assert.equal(onlyUnused.includes("attachments-organizer-merge"), false);
+  assert.match(onlyUnused, /id="attachments-organizer-clean"/);
+  const tidy = attachmentsOrganizerHtml(
+    { scattered: [], unused: { count: 0, bytes: 0, folders: [] }, empty: [] },
+    { scopeLabel: "全部账号", web: false },
+  );
+  assert.match(tidy, /附件很整齐：没有分散的图片，也没有没用到的图片/);
+  assert.equal(tidy.includes("attachments-organizer-merge"), false);
+  assert.equal(tidy.includes("attachments-organizer-clean"), false);
+  // 做完一项之后的结果写在最上面；还在检查时只有一句
+  assert.match(
+    attachmentsOrganizerHtml(messy, { scopeLabel: "全部账号", web: false, result: "已把 1 篇文章的 1 张图片合并到同一文件夹" }),
+    /class="attachments-organizer-result"[^>]*>已把 1 篇文章的 1 张图片合并到同一文件夹</,
+  );
+  assert.match(
+    attachmentsOrganizerHtml(messy, { scopeLabel: "全部账号", web: false, loading: true }),
+    /正在检查附件库…/,
+  );
+});
+
+test("attachmentsOrganizerHtml：网页版不能移到废纸篓——不出清理按钮，说明去桌面端做", async () => {
+  const { attachmentsOrganizerHtml } = await load("ui/attachments.js", "ui-views-attachments.test.cjs");
+  const html = attachmentsOrganizerHtml(
+    {
+      scattered: [],
+      unused: { count: 2, bytes: 20, folders: [{ folder: "Attachment/旧", name: "旧", count: 2, bytes: 20, samples: [], srcs: [] }] },
+      empty: [],
+    },
+    { scopeLabel: "全部账号", web: true },
+  );
+  assert.equal(html.includes("attachments-organizer-clean"), false);
+  assert.match(html, /网页版不能移到废纸篓，请在桌面端清理/);
+});
+
+test("attachmentsOrganizerHtml：全部账号范围下文章名前面带账号名；只有空文件夹时也给出清理", async () => {
+  const { attachmentsOrganizerHtml } = await load("ui/attachments.js", "ui-views-attachments.test.cjs");
+  const accounts = [{ id: "Demo_AI", label: "甲" }, { id: "Demo_Dev", label: "乙" }];
+  const html = attachmentsOrganizerHtml(
+    {
+      scattered: [
+        {
+          path: "Demo_AI/02_Drafts/一.md",
+          account: "Demo_AI",
+          title: "一",
+          target: "Attachment/甲",
+          folders: [{ folder: "Attachment/甲", count: 1 }, { folder: "Attachment/乙", count: 1 }],
+        },
+        {
+          path: "Demo_Dev/02_Drafts/二.md",
+          account: "Demo_Dev",
+          title: "二",
+          target: "Attachment/丙",
+          folders: [{ folder: "Attachment/丙", count: 1 }, { folder: "Attachment/丁", count: 2 }],
+        },
+      ],
+      unused: { count: 0, bytes: 0, folders: [] },
+      empty: ["Attachment/空的"],
+    },
+    { scopeLabel: "全部账号", web: false, all: true, accounts },
+  );
+  assert.match(html, /<em>甲<\/em>《一》/);
+  assert.match(html, /<em>乙<\/em>《二》[\s\S]*「丙」1 张、「丁」2 张 → 都放到「丙」/);
+  assert.match(html, /空文件夹 <span>1 个<\/span>/);
+  assert.match(html, /id="attachments-organizer-clean"/, "只剩空文件夹也能清理");
+});
+
+test("organizerResultText：整理完的一句结果，没做的和没做成的都说清楚", async () => {
+  const { organizerResultText } = await load("ui/attachments.js", "ui-views-attachments.test.cjs");
+  assert.equal(organizerResultText({ action: "merge", articles: 0, moved: 0, pruned: [] }), "没有要合并的图片");
+  assert.equal(
+    organizerResultText({ action: "merge", articles: 2, moved: 3, pruned: ["Attachment/晚"] }),
+    "已把 2 篇文章的 3 张图片合并到同一文件夹，1 个空出来的文件夹已删掉",
+  );
+  assert.equal(organizerResultText({ action: "merge", articles: 1, moved: 1, pruned: [] }), "已把 1 篇文章的 1 张图片合并到同一文件夹");
+  assert.equal(organizerResultText({ action: "clean", images: 130, folders: 17, errors: [] }), "已把 130 张图片、17 个文件夹移到废纸篓");
+  assert.equal(organizerResultText({ action: "clean", images: 0, folders: 2, errors: [] }), "已把 2 个文件夹移到废纸篓");
+  assert.equal(organizerResultText({ action: "clean", images: 0, folders: 0, errors: [] }), "没有要清理的");
+  assert.equal(
+    organizerResultText({ action: "clean", images: 3, folders: 0, errors: [{ path: "x" }, { path: "y" }] }),
+    "已把 3 张图片移到废纸篓；有 2 项没移过去，可以再试一次",
+  );
+});

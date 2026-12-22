@@ -1858,4 +1858,6 @@ module.exports = {
   normalizeAccountEntry,
   normalizePublishAt,
   isPlaceholderName,
+  folderOf,
+  encodeRef,
 };

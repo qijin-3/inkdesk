@@ -57,6 +57,8 @@ const API_CHANNELS = [
   "vault-reveal",
   "vault-open",
   "attachments-open",
+  "attachments-scan",
+  "attachments-organize",
   "draft-delete",
   "draft-projects",
   "draft-project-create",
@@ -221,6 +223,10 @@ async function invoke(core, name, data) {
       return core.openVaultFile(data, "open");
     case "attachments-open":
       return core.openAttachmentFolder(data);
+    case "attachments-scan":
+      return core.scanAttachments(data);
+    case "attachments-organize":
+      return core.organizeAttachments(data);
     case "material-read":
       return core.vault.readMaterial(data);
     case "material-add":

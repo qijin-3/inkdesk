@@ -1,6 +1,7 @@
 import { esc, assetUrl, fmtCount } from "./dom.js";
 import { safeHTML, sanitizeHtmlPreview } from "./html.js";
 import { inferMaterialKind, formatJsonPreview } from "./materials-meta.js";
+import { organizerButtonHtml } from "./attachments.js";
 import { I } from "../icons.js";
 
 /**
@@ -104,7 +105,7 @@ export function libraryHtml({
         ...drafts.map((d) => [d.id, d.accountName ? `${d.accountName} · ${d.title}` : d.title]),
       ];
   const value = isImages ? imageFilter : fileFilter;
-  return `<header><div class="header-lead"><h1 class="dashboard-tagline">素材库</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="素材库分栏">${seg("images", "配图", images.length)}${seg("files", "素材", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "按文章筛选配图" : "按文章筛选素材"}">${options.map(([v, label], i) => `<option value="${esc(v)}"${i > 0 && v === value ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} 上传素材</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
+  return `<header><div class="header-lead"><h1 class="dashboard-tagline">素材库</h1></div><div class="header-actions"><div class="seg" role="group" aria-label="素材库分栏">${seg("images", "配图", images.length)}${seg("files", "素材", fileCount)}</div><select id="library-filter" aria-label="${isImages ? "按文章筛选配图" : "按文章筛选素材"}">${options.map(([v, label], i) => `<option value="${esc(v)}"${i > 0 && v === value ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>${isImages ? organizerButtonHtml() : ""}${isImages ? "" : `<button type="button" id="upload-reference" class="primary"${hasUploadTarget ? "" : " disabled"}>${I.upload()} 上传素材</button>`}</div></header><section class="dashboard">${isImages ? '<div id="gallery-grid" class="gallery-grid"></div>' : '<div id="project-files" class="material-cards"></div>'}</section>`;
 }
 
 /**

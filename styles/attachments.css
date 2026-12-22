@@ -1,0 +1,97 @@
+/* 整理附件：素材库「配图」栏标题栏上的按钮，和列出检查结果的对话框 */
+.attachments-organizer {
+  width: min(680px, 92vw);
+}
+.attachments-organizer-scope {
+  margin: 6px 0 0;
+  color: #555555;
+  font-size: 12px;
+}
+.attachments-organizer-body {
+  min-height: 48px;
+  max-height: 56vh;
+  overflow: auto;
+  margin: 12px 0 4px;
+}
+.attachments-organizer-body p {
+  font-size: 13px;
+}
+.attachments-organizer-section {
+  margin-top: 14px;
+}
+.attachments-organizer h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.attachments-organizer h3 span {
+  color: #777777;
+  font-size: 12px;
+  font-weight: normal;
+}
+.attachments-organizer ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.attachments-organizer-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 13px;
+}
+/* 全部账号范围下文章名前面带账号名 */
+.attachments-organizer-list em,
+.attachments-organizer-folders em {
+  color: #777777;
+  font-style: normal;
+}
+.attachments-organizer-list em {
+  margin-right: 6px;
+}
+.attachments-organizer-list li span {
+  color: #555555;
+}
+.attachments-organizer-folders li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.attachments-organizer-folders em {
+  margin-left: 8px;
+  font-size: 12px;
+}
+.attachments-organizer-thumbs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+.attachments-organizer-thumbs img {
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  background: #e4e4e4;
+  object-fit: cover;
+}
+.attachments-organizer-empty {
+  margin: 0;
+  color: #555555;
+  font-size: 13px;
+}
+/* 做完一项后的结果、没检查成的原因；以及「附件很整齐」那一句。全局的段落是浅灰，这几句是主要内容，用正文色 */
+.attachments-organizer-result,
+.attachments-organizer-body > p:not(.muted) {
+  margin: 10px 0 0;
+  color: #1a1a1a;
+}
+.attachments-organizer-result {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #e8f0e9;
+}
+.attachments-organizer .row {
+  justify-content: flex-end;
+}

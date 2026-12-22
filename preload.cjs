@@ -53,6 +53,8 @@ const channels = [
   "vault-reveal",
   "vault-open",
   "attachments-open",
+  "attachments-scan",
+  "attachments-organize",
   "draft-delete",
   "draft-projects",
   "draft-project-create",
