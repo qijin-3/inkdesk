@@ -149,11 +149,15 @@ test("renaming draft preserves image resolution and history", (t) => {
   v.saveDoc(d);
   assert(!fs.existsSync(v.p("Demo_AI/02_Drafts/文章一.md")));
   assert(fs.existsSync(v.p("Demo_AI/02_Drafts/文章新标题.md")));
+  // 图片留在原来的文件夹，不复制到以新名字命名的文件夹
   assert.match(
     fs.readFileSync(v.p("Demo_AI/02_Drafts/文章新标题.md"), "utf8"),
-    /Attachment\/文章新标题\//,
+    /Attachment\/文章一\//,
   );
+  assert.ok(!fs.existsSync(v.p("Attachment/文章新标题")));
   assert.match(v.load().documents[0].body, /inkasset/);
+  const shown = v.load().documents[0].body.match(/inkasset:\/\/vault\/[^)]+/)[0];
+  assert.ok(fs.existsSync(v.p(relOf(shown))), "改名后图片还找得到");
 });
 
 test("finalizing a legacy multi-version article does not leave a new rogue draft", (t) => {
@@ -321,4 +325,96 @@ test("标题带英文撇号、括号时，图片地址里不留 ' ( )：存盘�
     /!\[\[Attachment\/OpenAI's 新模型 \(2026\)\/file-\d{17}\.png\]\]/,
   );
   assert.equal(v.load().documents[0].body, `![图片](${src})`);
+});
+
+const VAULT_SRC = "inkasset://vault/";
+const relOf = (src) => decodeURIComponent(src.slice(VAULT_SRC.length));
+
+test("改标题不动配图：文件夹还是原来那个，引用照旧，之后再插图也还进这里", (t) => {
+  const v = fixture(t);
+  v.load();
+  const d = draft();
+  v.saveDoc(d);
+  const first = relOf(v.image(d.title, Buffer.from("image"), ".png"));
+  d.body += "\n![图片](" + VAULT_SRC + encodeURIComponent(first) + ")";
+  v.saveDoc(d);
+  const bodyOnDisk = () =>
+    split(fs.readFileSync(v.p(v.index[d.id].path), "utf8")).body;
+  // 改名。页面里的正文不跟着磁盘更新，带回来的还是最开始的地址（实际使用中就是这样）
+  d.title = "文章二";
+  v.saveDoc(d);
+  assert.equal(v.index[d.id].path, "Demo_AI/02_Drafts/文章二.md", "文章文件跟着改名");
+  assert.match(bodyOnDisk(), /!\[\[Attachment\/文章一\/file-\d{17}\.png\]\]/, "引用还指向原来的文件夹");
+  assert.deepEqual(fs.readdirSync(v.p("Attachment")), ["文章一"], "不多出以新名字命名的文件夹，也不留一份副本");
+  // 输入标题时停顿一下会中途保存一次：相当于连着改两次名，然后插图
+  d.title = "文章三";
+  v.saveDoc(d);
+  assert.equal(v.index[d.id].path, "Demo_AI/02_Drafts/文章三.md");
+  assert.deepEqual(fs.readdirSync(v.p("Attachment")), ["文章一"]);
+  const folder = v.articleFolder(v.attachmentRefs(d.body, v.index[d.id].attachmentAliases), "文章三");
+  assert.equal(folder, "Attachment/文章一", "插图时认的是图片实际所在的文件夹");
+  const second = relOf(v.imageIn(folder, Buffer.from("image-2"), ".png"));
+  assert.match(second, /^Attachment\/文章一\/file-\d{17}( 1)?\.png$/);
+  assert.deepEqual(fs.readdirSync(v.p("Attachment")), ["文章一"], "还是只有一个文件夹");
+  assert.equal(fs.readdirSync(v.p("Attachment/文章一")).length, 2);
+});
+
+test("文章起名后：占位文件夹里属于它的图片搬到以新名字命名的文件夹，别的文章也在用的留在原地", (t) => {
+  const v = fixture(t);
+  v.load();
+  // 还没起名的文章先插了两张图，都落在共用的占位文件夹里（文件名里的时间写死，先后不看运行时刻）
+  const d = { ...draft(), id: "untitled-1", title: "未命名草稿", body: "" };
+  v.saveDoc(d);
+  assert.equal(v.index[d.id].path, "Demo_AI/02_Drafts/未命名草稿.md");
+  const own = "Attachment/未命名草稿/file-20260101120000000.png",
+    shared = "Attachment/未命名草稿/file-20260102090000000.png";
+  for (const rel of [own, shared]) {
+    fs.mkdirSync(path.dirname(v.p(rel)), { recursive: true });
+    fs.writeFileSync(v.p(rel), "png");
+  }
+  d.body = `![图片](${VAULT_SRC}${encodeURIComponent(own)})\n\n![图片](${VAULT_SRC}${encodeURIComponent(shared)})`;
+  v.saveDoc(d);
+  // 另一篇文章也引用了第二张（比如从素材库复制配图过去的）
+  v.saveDoc({ ...draft(), id: "other-1", title: "另一篇", body: `![[${shared}]]` });
+  d.title = "正式标题";
+  v.saveDoc(d);
+  const moved = "Attachment/正式标题/" + path.posix.basename(own);
+  const disk = () => fs.readFileSync(v.p("Demo_AI/02_Drafts/正式标题.md"), "utf8");
+  assert.ok(fs.existsSync(v.p(moved)), "属于它的那张搬过去了");
+  assert.ok(!fs.existsSync(v.p(own)), "旧位置不留副本");
+  assert.match(disk(), new RegExp(`!\\[\\[${moved}\\]\\]`));
+  assert.match(disk(), new RegExp(`!\\[\\[${shared}\\]\\]`), "别的文章也在用的那张留在原地");
+  assert.ok(fs.existsSync(v.p(shared)));
+  assert.match(
+    fs.readFileSync(v.p("Demo_AI/02_Drafts/另一篇.md"), "utf8"),
+    new RegExp(`!\\[\\[${shared}\\]\\]`),
+  );
+  // 页面里的正文还是老地址：下次保存写回的是新地址（共用的那张还在占位文件夹里，不动），插图也认新文件夹
+  v.saveDoc(d);
+  assert.match(disk(), new RegExp(`!\\[\\[${moved}\\]\\]`));
+  assert.ok(!disk().includes(own), "搬走的那张不再写旧地址");
+  assert.equal(
+    v.articleFolder(v.attachmentRefs(d.body, v.index[d.id].attachmentAliases), "正式标题"),
+    "Attachment/正式标题",
+  );
+  // 占位文件夹里还有别人的图，留着
+  assert.deepEqual(fs.readdirSync(v.p("Attachment")).sort(), ["未命名草稿", "正式标题"].sort());
+  assert.deepEqual(fs.readdirSync(v.p("Attachment/未命名草稿")), [path.posix.basename(shared)]);
+  // 第一篇不再用那张共用的图之后，另一篇起名时它就跟着搬走；占位文件夹空了就删
+  d.body = `![图片](${VAULT_SRC}${encodeURIComponent(own)})`;
+  v.saveDoc(d);
+  const other = { ...draft(), id: "other-1", title: "另一篇", body: `![[${shared}]]` };
+  v.saveDoc(other);
+  other.title = "第二篇的名字";
+  v.saveDoc(other);
+  assert.deepEqual(fs.readdirSync(v.p("Attachment")).sort(), ["正式标题", "第二篇的名字"].sort(), "占位文件夹空了就删掉");
+  assert.ok(fs.existsSync(v.p("Attachment/第二篇的名字/" + path.posix.basename(shared))));
+});
+
+test("起名前的占位文件名：新旧两种占位名，带序号后缀的也算；正式名字不算", () => {
+  const { isPlaceholderName } = require("../vault.cjs");
+  for (const name of ["未命名草稿", "未命名文章", "未命名草稿 1a2b3c4d", "未命名文章 0f1e2d3c"])
+    assert.equal(isPlaceholderName(name), true, name);
+  for (const name of ["我的文章", "未命名", "未命名草稿集", "", "未命名草稿 1a2b3c4", "未命名草稿 1a2b3c4dd"])
+    assert.equal(isPlaceholderName(name), false, name);
 });

@@ -16,8 +16,16 @@ export const LEGACY_PLACEHOLDER_TITLE = "未命名文章";
 /** X 模式本地备忘名默认截断长度（帖文首句） */
 export const X_TITLE_MAX = 40;
 
+/** 一行只有图片（Markdown 图片或 HTML 的 img）：把它们去掉之后什么都不剩 */
+const isImageLine = (line) =>
+  !line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/<[^>]+>/g, "")
+    .trim();
+
 /**
- * 从正文取首行非空文本作本地备忘名（去掉 Markdown 标题标记）。
+ * 从正文取首行非空文本作本地备忘名（去掉 Markdown 标题标记，跳过只有图片的行）。
+ * 跳过图片行：帖文以图片开头时，标题曾是那行图片地址，文章文件名、附件文件夹名跟着变成一长串符号。
  * @param {string} [body]
  * @param {number} [max]
  * @returns {string}
@@ -26,7 +34,7 @@ export function firstLineTitle(body, max = X_TITLE_MAX) {
   const line = String(body || "")
     .split(/\r?\n/)
     .map((l) => l.replace(/^#+\s*/, "").trim())
-    .find(Boolean);
+    .find((l) => l && !isImageLine(l));
   if (!line) return "";
   const n = Number(max);
   const limit = Number.isFinite(n) && n > 0 ? n : X_TITLE_MAX;

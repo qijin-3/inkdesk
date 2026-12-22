@@ -195,16 +195,24 @@ function openVaultFile(core, rel, mode) {
 }
 
 /**
- * 这篇文章的附件文件夹的绝对路径（正文配图都存在这里）；没插入过图片时文件夹还不存在，返回 null。
- * 文件夹按文章文件名建，和 vault.image 一致：草稿传 id，已发布文章传 path，没存过的传 title。
+ * 这篇文章的附件文件夹的绝对路径（正文配图都存在这里）；文件夹还不存在时返回 null。
+ * 文件夹跟着文章已有的图片走（见 vault.articleFolder）：草稿看正文，已发布文章读文件；
+ * 一张图都没有时按文章文件名找。草稿传 id，已发布文章传 path，没存过的传 title。
  * @param {{ id?: string, path?: string, title?: string }} data
  * @returns {string|null}
  */
 function attachmentFolder(core, data = {}) {
-  const file =
-    (data.id && core.vault.index[data.id]?.path) || String(data.path || "");
+  const item = data.id ? core.vault.index[data.id] : undefined;
+  const file = item?.path || String(data.path || "");
+  let text = "";
+  if (item)
+    text = core.store.documents.find((d) => d.id === data.id)?.body || "";
+  else if (file) text = fs.readFileSync(core.vault.p(file), "utf8");
   const abs = core.vault.p(
-    core.vault.attachmentFolder(path.basename(file, ".md") || data.title),
+    core.vault.articleFolder(
+      core.vault.attachmentRefs(text, item?.attachmentAliases),
+      path.basename(file, ".md") || data.title,
+    ),
   );
   return fs.existsSync(abs) && fs.statSync(abs).isDirectory()
     ? within(core.vault.root, abs)

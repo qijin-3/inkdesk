@@ -99,6 +99,20 @@ test("占位标题：新名是「未命名草稿」；旧文档里的「未命�
   assert.equal(mod.draftDisplayTitle("我的标题"), "我的标题");
 });
 
+test("firstLineTitle 跳过图片行：标题取第一句文字，不取图片地址", () => {
+  assert.equal(
+    mod.firstLineTitle("![图片](inkasset://vault/Attachment%2Fa%2Ffile-1.png)\n\n今天修了一个 bug"),
+    "今天修了一个 bug",
+  );
+  assert.equal(
+    mod.firstLineTitle('<p><img src="/api/asset/vault/a/file-1.png" alt=""></p>\n第二句'),
+    "第二句",
+  );
+  assert.equal(mod.firstLineTitle("![图片](inkasset://vault/a.png)"), "", "只有图片时先不起名");
+  assert.equal(mod.firstLineTitle("![封面](cover.png) 这句话才是标题"), "![封面](cover.png) 这句话才是标题", "图片后面还有字的行照算");
+  assert.equal(mod.firstLineTitle("## 标题行"), "标题行");
+});
+
 test("draftsSidebarHtml 字数带千分位；旧占位标题显示为「未命名草稿」", () => {
   const html = mod.draftsSidebarHtml(
     [

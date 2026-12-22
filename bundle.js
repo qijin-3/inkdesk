@@ -28986,8 +28986,9 @@ function accountBadgeHtml(owner, accounts = []) {
 var PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u8349\u7A3F";
 var LEGACY_PLACEHOLDER_TITLE = "\u672A\u547D\u540D\u6587\u7AE0";
 var X_TITLE_MAX = 40;
+var isImageLine = (line) => !line.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/<[^>]+>/g, "").trim();
 function firstLineTitle(body, max = X_TITLE_MAX) {
-  const line = String(body || "").split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean);
+  const line = String(body || "").split(/\r?\n/).map((l) => l.replace(/^#+\s*/, "").trim()).find((l) => l && !isImageLine(l));
   if (!line) return "";
   const n = Number(max);
   const limit = Number.isFinite(n) && n > 0 ? n : X_TITLE_MAX;

@@ -121,3 +121,90 @@ test("DeskCore.image forwards articleId (does not swallow payload)", (t) => {
   });
   assert.match(decodeURIComponent(url), /Attachment\/可插图\/file-\d{17}\.png$/);
 });
+
+test("image 放进文章已有的附件文件夹：改过标题也不另建；图片分散在几处时进最早创建的那一个", (t) => {
+  const core = fixture(t);
+  core.vault.saveDoc({
+    id: "renamed",
+    title: "旧名",
+    account: "AI",
+    body: "正文",
+    conversations: [],
+    snapshots: [],
+  });
+  core.reload();
+  const first = Materials.image(core, {
+    articleId: "renamed",
+    bytes: Array.from(Buffer.from("png-bytes")),
+    type: "image/png",
+  });
+  const rel = (url) => decodeURIComponent(url).slice("inkasset://vault/".length);
+  assert.match(rel(first), /^Attachment\/旧名\/file-\d{17}\.png$/);
+  // 改名后文件名变了，图片还在原来的文件夹里
+  const doc = core.store.documents.find((d) => d.id === "renamed");
+  doc.title = "新名";
+  doc.body += "\n![图片](" + first + ")";
+  core.vault.saveDoc(doc);
+  core.reload();
+  assert.equal(core.vault.index.renamed.path, "Demo_AI/02_Drafts/新名.md");
+  const second = Materials.image(core, {
+    articleId: "renamed",
+    bytes: Array.from(Buffer.from("png-bytes-2")),
+    type: "image/png",
+  });
+  assert.match(rel(second), /^Attachment\/旧名\/file-\d{17}( 1)?\.png$/);
+  assert.deepEqual(fs.readdirSync(core.vault.p("Attachment")), ["旧名"]);
+
+  // 以前改名留下的：图片分散在两个文件夹。最早创建的是图片插入时间更早的那个
+  const early = "Attachment/早的/file-20260101120000000.png",
+    late = "Attachment/晚的/file-20260202090000000.png";
+  for (const rel of [early, late]) {
+    fs.mkdirSync(path.dirname(core.vault.p(rel)), { recursive: true });
+    fs.writeFileSync(core.vault.p(rel), "png");
+  }
+  core.vault.assetList.push(core.vault.p(early), core.vault.p(late));
+  core.vault.saveDoc({
+    id: "scattered",
+    title: "分散的",
+    account: "AI",
+    body: `![[${late}]]\n\n![[${early}]]`,
+    conversations: [],
+    snapshots: [],
+  });
+  core.reload();
+  const third = Materials.image(core, {
+    articleId: "scattered",
+    bytes: Array.from(Buffer.from("png-bytes-3")),
+    type: "image/png",
+  });
+  assert.match(rel(third), /^Attachment\/早的\/file-\d{17}\.png$/, "进最早创建的文件夹，不看正文里谁排在前面");
+});
+
+test("image：图片分散在几处、其中一处和文章同名时，进同名的那个文件夹（哪怕它创建得晚）", (t) => {
+  const core = fixture(t);
+  const early = "Attachment/早的/file-20260101120000000.png",
+    own = "Attachment/同名的/file-20260202090000000.png";
+  for (const rel of [early, own]) {
+    fs.mkdirSync(path.dirname(core.vault.p(rel)), { recursive: true });
+    fs.writeFileSync(core.vault.p(rel), "png");
+  }
+  core.vault.assetList.push(core.vault.p(early), core.vault.p(own));
+  core.vault.saveDoc({
+    id: "own-folder",
+    title: "同名的",
+    account: "AI",
+    body: `![[${early}]]\n\n![[${own}]]`,
+    conversations: [],
+    snapshots: [],
+  });
+  core.reload();
+  const next = Materials.image(core, {
+    articleId: "own-folder",
+    bytes: Array.from(Buffer.from("png-bytes")),
+    type: "image/png",
+  });
+  assert.match(
+    decodeURIComponent(next).slice("inkasset://vault/".length),
+    /^Attachment\/同名的\/file-\d{17}\.png$/,
+  );
+});

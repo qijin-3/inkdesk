@@ -140,12 +140,88 @@ const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
  * @param {string} filePath
  * @returns {string} 小写的扩展名
  */
+/** 是不是图片文件：按扩展名算 */
+const isImageFile = (p) => IMAGE_EXTS.test(path.extname(p));
 function peekImageFile(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   if (!IMAGE_EXTS.test(ext) || fs.statSync(filePath).size > IMAGE_MAX_BYTES)
     throw Error("图片格式或大小不支持");
   return ext;
 }
+
+/**
+ * 文章还没起名时的文件名：占位标题（「未命名草稿」，旧文档是「未命名文章」），
+ * 以及同一目录里重名时带上文章序号的写法（见 saveDoc）。和 ui/draft-projects.js 的 PLACEHOLDER_TITLE 是同两个词。
+ */
+const PLACEHOLDER_FILE = /^未命名(?:草稿|文章)(?: [0-9a-f]{8})?$/;
+const isPlaceholderName = (name) => PLACEHOLDER_FILE.test(String(name || ""));
+/** 文件名里 file-<YYYYMMDDHHmmssSSS> 记的插入时间（毫秒，和 imageIn 的写法对应）；没有这个写法返回 0 */
+function stampTime(name) {
+  const m = /file-(\d{17})/.exec(name);
+  if (!m) return 0;
+  const s = m[1];
+  const t = new Date(
+    +s.slice(0, 4),
+    +s.slice(4, 6) - 1,
+    +s.slice(6, 8),
+    +s.slice(8, 10),
+    +s.slice(10, 12),
+    +s.slice(12, 14),
+    +s.slice(14, 17),
+  ).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+/**
+ * 正文里指向本地图片的几种写法：![[路径]]、![](地址)、<img src="地址">、引用式链接的定义行 [名字]: 地址，
+ * 最后是不带语法的地址（写在样式里、表格里），这种只认没有空格的。
+ */
+const IMAGE_REF_RE =
+  /!\[\[([^\]]+)\]\]|!\[[^\]]*\]\(([^)\n]+)\)|<img\b[^>]*\bsrc=["']([^"']+)["']|^\[[^\]]+\]:\s*(\S+)|(?:inkasset:\/\/vault\/|\/?api\/asset\/vault\/|Attachment\/)[^\s"'()<>[\]\\|]+/gm;
+const VAULT_SRC_RE = /^(?:inkasset:\/\/vault\/|\/?api\/asset\/vault\/)/i;
+/** 一次匹配里写着的那个引用：去掉 ![](地址 "说明") 的说明和 ![[路径|宽度]] 的宽度 */
+const refOf = (m) =>
+  String(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[0])
+    .replace(/\s+"[^"]*"$/, "")
+    .split("|")[0]
+    .trim();
+function decodeRef(ref) {
+  try {
+    return decodeURIComponent(ref);
+  } catch {
+    return ref;
+  }
+}
+/** 按对照表把旧地址换成现在的地址（可能换过几次） */
+function currentRef(ref, aliases) {
+  const seen = new Set();
+  while (aliases?.[ref] && !seen.has(ref)) {
+    seen.add(ref);
+    ref = aliases[ref];
+  }
+  return ref;
+}
+/** 图片所在的附件文件夹：Attachment/<文件夹>；直接放在 Attachment 下的算 Attachment 本身 */
+const folderOf = (ref) => {
+  const parts = ref.split("/");
+  return parts.length > 2 ? parts.slice(0, 2).join("/") : "Attachment";
+};
+/** 当成同一个文件来比较：macOS 的文件名不分大小写，有些字符还有两种等价的编码写法 */
+const fileKey = (p) =>
+  path
+    .resolve(p)
+    .normalize("NFC")
+    .toLowerCase();
+/** 把一个图片引用写法的路径换成 to：地址还是地址、路径还是路径，编码方式照旧，宽度和说明保留 */
+function relocateRef(ref, to) {
+  const cut = ref.lastIndexOf("|");
+  const piped = cut < 0 ? "" : ref.slice(cut);
+  const body = cut < 0 ? ref : ref.slice(0, cut);
+  const m = VAULT_SRC_RE.exec(body);
+  return m
+    ? m[0] + (/%[0-9a-f]{2}/i.test(body) ? encodeRef(to) : to) + piped
+    : to + piped;
+}
+const toPosix = (p) => p.split(path.sep).join("/");
 
 const compact = (account) =>
   `# ${accountLabel(account)} · 写作约定\n\n## 我是谁\n持续记录自己的判断与实践，写给关心同类问题的读者。\n\n## 怎么表达\n- 像与朋友聊天，具体、坦诚；保留自己的判断和不确定性。\n- 从真实问题或经历出发，有用时给出例子；不强制套结构、金句或行动清单。\n- 不编造经历、效果、引用和数据；避免焦虑营销与夸张承诺。\n\n## 怎么协作\n- 我写、我决定；AI 只处理本次按钮或对话的要求，改稿先预览。\n- 核查区分事实、观点和推测；没有来源的关键事实标为待核实。\n- 定稿前由我确认，保存版本后移入本账号 Archive；平台数据来自文章 YAML。\n`;
@@ -777,43 +853,21 @@ class Vault {
       dest = dir + "/" + clean(doc.title) + " " + doc.id.slice(0, 8) + ".md";
     let body = this.canonical(doc.body, path.basename(dest, ".md"));
     const aliases = { ...(this.index[doc.id]?.attachmentAliases || {}) };
-    if (old && path.basename(old, ".md") !== path.basename(dest, ".md")) {
-      const oldFolder = "Attachment/" + path.basename(old, ".md"),
-        newFolder = "Attachment/" + path.basename(dest, ".md");
-      for (const m of body.matchAll(/!\[\[([^\]]+)\]\]/g)) {
-        const ref = m[1];
-        if (!ref.startsWith(oldFolder + "/")) continue;
-        const from = this.p(ref);
-        if (!fs.existsSync(from)) continue;
-        let target = newFolder + "/" + path.basename(ref),
-          n = 0;
-        while (
-          fs.existsSync(this.p(target)) &&
-          hash(fs.readFileSync(this.p(target))) !== hash(fs.readFileSync(from))
-        )
-          target =
-            newFolder +
-            "/" +
-            path.basename(ref, path.extname(ref)) +
-            " " +
-            ++n +
-            path.extname(ref);
-        fs.mkdirSync(path.dirname(this.p(target)), { recursive: true });
-        if (!fs.existsSync(this.p(target)))
-          fs.copyFileSync(from, this.p(target));
-        aliases[ref] = target;
-        this.assetList.push(this.p(target));
-      }
-    }
-    body = body.replace(/!\[\[([^\]]+)\]\]/g, (all, ref) => {
-      let p = ref;
-      const seen = new Set();
-      while (aliases[p] && !seen.has(p)) {
-        seen.add(p);
-        p = aliases[p];
-      }
-      return "![[" + p + "]]";
-    });
+    /** 页面里的正文可能还带着图片最早的地址：写回文件时换成现在的地址（![[路径|宽度]] 里的宽度留着） */
+    const settle = (_, inner) => {
+      const cut = inner.indexOf("|");
+      return (
+        "![[" +
+        currentRef(cut < 0 ? inner : inner.slice(0, cut), aliases) +
+        (cut < 0 ? "" : inner.slice(cut)) +
+        "]]"
+      );
+    };
+    // 改标题只改文章文件名，不动图片：图片留在原来的文件夹里，插图、找附件都认图片实际在哪（见 articleFolder）。
+    // 以前在这里把图片复制到以新名字命名的文件夹，旧的一份留着，改一次名多一个文件夹
+    if (old && path.basename(old, ".md") !== path.basename(dest, ".md"))
+      this.nameAttachmentFolder(body, settle, aliases, old, dest);
+    body = body.replace(/!\[\[([^\]]+)\]\]/g, settle);
     const next = "---\n" + yaml.toString() + "---\n" + body;
     // Preserve prior text for every changed article, including before a rename.
     if (raw && raw !== next)
@@ -997,7 +1051,18 @@ class Vault {
   attachmentFolder(name) {
     return "Attachment/" + clean(name);
   }
-  image(title, bytes, ext) {
+  image(name, bytes, ext) {
+    return this.imageIn(this.attachmentFolder(name), bytes, ext);
+  }
+  /**
+   * 把一张图片存进指定的附件文件夹。image 按名字建文件夹；文章已经有图片时文件夹要跟着图片走
+   * （见 articleFolder），那种情况用这个。
+   * @param {string} folder 仓库相对路径，如 Attachment/文章一
+   * @param {Buffer} bytes
+   * @param {string} ext 小写的扩展名
+   * @returns {string} 页面里用的地址
+   */
+  imageIn(folder, bytes, ext) {
     if (!IMAGE_EXTS.test(ext) || bytes.length > IMAGE_MAX_BYTES)
       throw Error("图片格式或大小不支持");
     if (/^\.gif$/i.test(ext) && bytes.length > GIF_MAX_BYTES)
@@ -1012,8 +1077,7 @@ class Vault {
       pad(date.getMinutes()) +
       pad(date.getSeconds()) +
       pad(date.getMilliseconds(), 3);
-    const folder = this.attachmentFolder(title),
-      name = "file-" + stamp;
+    const name = "file-" + stamp;
     let rel = folder + "/" + name + ext,
       i = 0;
     fs.mkdirSync(this.p(folder), { recursive: true });
@@ -1028,6 +1092,320 @@ class Vault {
     }
     this.assetList.push(this.p(rel));
     return "inkasset://vault/" + encodeRef(rel);
+  }
+  /**
+   * 附件库（Attachment/）里所有的图片：list 是绝对路径；byKey 按文件认图（见 fileKey），引用里的写法和磁盘上的大小写不同也能对上。
+   * @returns {{ list: string[], byKey: Map<string, string> }}
+   */
+  attachmentImages() {
+    const list = files(this.p("Attachment")).filter(isImageFile);
+    return { list, byKey: new Map(list.map((p) => [fileKey(p), p])) };
+  }
+  /**
+   * 一个图片引用写法指向的附件图片（绝对路径）：先按路径找，找不到再按文件名找。
+   * 只写了文件名时可能有好几张同名，全给出来（判断「有没有被用到」时宁多勿少）。
+   * 不是本地图片（http、data 这些地址）或哪都没有时返回空数组。
+   * @param {string} ref 不带语法和宽度的引用
+   * @param {string} [note] 引用所在的笔记（仓库路径）：相对地址从它所在的位置算
+   * @param {{ list: string[], byKey: Map<string, string> }} [images] attachmentImages() 的结果；循环里调用时传进来，不用每次重列
+   * @returns {string[]}
+   */
+  resolveImageRef(ref, note = "", images = this.attachmentImages()) {
+    let s = decodeRef(ref.replace(VAULT_SRC_RE, ""))
+      .split(/[?#]/)[0]
+      .trim();
+    if (!s || /^[a-z][a-z0-9+.-]*:/i.test(s)) return [];
+    for (const rel of [
+      s,
+      path.posix.normalize(path.posix.join(path.posix.dirname(note), s)),
+    ]) {
+      try {
+        const p = this.p(rel);
+        if (fs.statSync(p).isFile() && isImageFile(p))
+          return [images.byKey.get(fileKey(p)) || p];
+      } catch {}
+    }
+    const name = path.posix.basename(s).toLowerCase();
+    return images.list.filter(
+      (p) => path.basename(p).toLowerCase() === name,
+    );
+  }
+  /**
+   * 一段正文里用到的附件图片（仓库相对路径，按出现顺序，不重复），只算文件还在的。
+   * 文件里的 ![[路径]] 和页面里的 ![](inkasset://…) 两种写法都认。
+   * @param {string} text
+   * @param {Record<string, string>} [aliases] 这篇文章的对照表（index 里的 attachmentAliases）：正文还带着旧地址时换成现在的地址
+   * @returns {string[]}
+   */
+  attachmentRefs(text, aliases) {
+    const { byKey } = this.attachmentImages();
+    const out = [];
+    for (const m of String(text || "").matchAll(IMAGE_REF_RE)) {
+      const ref = currentRef(
+        decodeRef(refOf(m).replace(VAULT_SRC_RE, "")),
+        aliases,
+      );
+      if (!/^Attachment\//i.test(ref)) continue;
+      let abs;
+      try {
+        abs = byKey.get(fileKey(this.p(ref)));
+      } catch {
+        continue;
+      }
+      if (!abs) continue;
+      const rel = toPosix(path.relative(this.root, abs));
+      if (!out.includes(rel)) out.push(rel);
+    }
+    return out;
+  }
+  /**
+   * 文件夹的新旧，按里面最早的一张图片算：图片文件名带着插入时间（file-<时间>），复制到别处也不变；
+   * 没有这个写法的看文件的创建时间。空文件夹看文件夹自己的创建时间。
+   * @param {string} folder 仓库相对路径
+   * @returns {number} 毫秒
+   */
+  folderAge(folder) {
+    let best = Infinity;
+    for (const f of files(this.p(folder))) {
+      if (!isImageFile(f)) continue;
+      best = Math.min(
+        best,
+        stampTime(path.basename(f)) || fs.statSync(f).birthtimeMs,
+      );
+    }
+    if (best !== Infinity) return best;
+    const dir = this.p(folder);
+    return fs.existsSync(dir) ? fs.statSync(dir).birthtimeMs : 0;
+  }
+  /**
+   * 几个附件文件夹里最早创建的那一个。分不出先后时看文件夹自己的创建时间，再按名字。
+   * @param {string[]} folders 仓库相对路径
+   * @returns {string}
+   */
+  earliestFolder(folders) {
+    const born = (f) => {
+      try {
+        return fs.statSync(this.p(f)).birthtimeMs;
+      } catch {
+        return 0;
+      }
+    };
+    return [...folders].sort(
+      (a, b) =>
+        this.folderAge(a) - this.folderAge(b) ||
+        born(a) - born(b) ||
+        a.localeCompare(b, "zh"),
+    )[0];
+  }
+  /**
+   * 这篇文章放附件图片的文件夹：已经有图片就用图片所在的文件夹，一张都没有时按文章文件名新建。
+   * 图片不止一处时，其中有和文章同名的文件夹就用它（名字对得上，找起来直观），没有才取最早创建的。
+   * 改标题不改文件夹，所以不能只看文件名。
+   * @param {string[]} refs attachmentRefs 的结果
+   * @param {string} name 文章文件名（不带 .md）
+   * @returns {string} 仓库相对路径
+   */
+  articleFolder(refs, name) {
+    const own = this.attachmentFolder(name);
+    const folders = [...new Set(refs.map(folderOf))];
+    return folders.includes(own)
+      ? own
+      : folders.length
+        ? this.earliestFolder(folders)
+        : own;
+  }
+  /**
+   * 所有文章和笔记里指向附件图片的引用。_system 里的版本快照不算：那是历史，不说明图片现在还在用。
+   * @returns {{ notes: Array<{ id: string|undefined, rel: string, raw: string, files: string[] }>, used: Set<string>, images: { list: string[], byKey: Map<string, string> } }}
+   *   notes 只列用到附件图片的；files、used 里是图片的绝对路径
+   */
+  attachmentUsage() {
+    const images = this.attachmentImages();
+    const known = new Set(images.byKey.keys());
+    const byPath = new Map(
+      Object.entries(this.index).map(([id, v]) => [v.path, id]),
+    );
+    const notes = [];
+    const used = new Set();
+    for (const abs of files(this.root)) {
+      if (!abs.endsWith(".md")) continue;
+      const rel = toPosix(path.relative(this.root, abs));
+      if (rel === "_system" || rel.startsWith("_system/")) continue;
+      const raw = fs.readFileSync(abs, "utf8");
+      const mine = new Set();
+      for (const m of raw.matchAll(IMAGE_REF_RE)) {
+        const ref = refOf(m);
+        if (!ref) continue;
+        for (const p of this.resolveImageRef(ref, rel, images))
+          if (known.has(fileKey(p))) mine.add(p);
+      }
+      if (!mine.size) continue;
+      notes.push({ id: byPath.get(rel), rel, raw, files: [...mine] });
+      for (const p of mine) used.add(p);
+    }
+    return { notes, used, images };
+  }
+  /**
+   * 把一张附件图片搬进另一个文件夹，返回它现在的仓库路径。
+   * 目标里已有同名文件：内容一样就不搬，直接用已有的那张；内容不同就在名字后面加序号（和 imageIn 一样）。
+   * @param {string} rel 图片的仓库路径
+   * @param {string} folder 目标文件夹的仓库路径
+   * @returns {string}
+   */
+  moveImage(rel, folder) {
+    if (folderOf(rel) === folder) return rel;
+    const from = this.p(rel);
+    let to = folder + "/" + path.posix.basename(rel);
+    if (fs.existsSync(this.p(to))) {
+      if (
+        hash(fs.readFileSync(this.p(to))) === hash(fs.readFileSync(from))
+      )
+        return to;
+      const stem = path.posix.basename(to, path.posix.extname(to)),
+        ext = path.posix.extname(to);
+      for (let n = 1; fs.existsSync(this.p(to)); n++)
+        to = `${folder}/${stem} ${n}${ext}`;
+    }
+    fs.mkdirSync(path.dirname(this.p(to)), { recursive: true });
+    fs.renameSync(from, this.p(to));
+    this.assetList = this.assetList.filter((p) => p !== from);
+    this.assetList.push(this.p(to));
+    return to;
+  }
+  /**
+   * 把一段正文里指向某些图片的引用改成新地址，写法（地址还是路径、编码方式、宽度、说明）照旧。
+   * @param {string} raw 整个文件的内容
+   * @param {string} note 这个文件的仓库路径
+   * @param {Map<string, string>} targets 图片原来的绝对路径（按 fileKey）→ 新的仓库路径
+   * @param {{ list: string[], byKey: Map<string, string> }} images 搬动之前 attachmentImages() 的结果：搬完旧地址找不到了，按文件名还得认得出它是哪一张
+   * @returns {string} 没有要改的时和 raw 相同
+   */
+  rewriteImageRefs(raw, note, targets, images) {
+    return raw.replace(IMAGE_REF_RE, (all, wiki, md, html, def) => {
+      const shown = String(wiki ?? md ?? html ?? def ?? all).replace(
+        /\s+"[^"]*"$/,
+        "",
+      );
+      const ref = refOf([all, wiki, md, html, def]);
+      if (!ref) return all;
+      const to = this.resolveImageRef(ref, note, images)
+        .map((p) => targets.get(fileKey(p)))
+        .find(Boolean);
+      if (!to) return all;
+      // 从这段匹配的末尾找引用，别换到前面同文的替代文字上
+      const at = all.lastIndexOf(shown);
+      return at < 0
+        ? all
+        : all.slice(0, at) +
+            relocateRef(shown, to) +
+            all.slice(at + shown.length);
+    });
+  }
+  /**
+   * 这些文件夹里只剩 .DS_Store（或已经空了）的删掉。Attachment 本身不删。
+   * @param {string[]} folders 仓库相对路径
+   * @returns {string[]} 删掉的
+   */
+  pruneFolders(folders) {
+    const gone = [];
+    for (const folder of new Set(folders)) {
+      if (folder === "Attachment") continue;
+      const abs = this.p(folder);
+      if (fs.existsSync(abs) && !files(abs).length) {
+        fs.rmSync(abs, { recursive: true, force: true });
+        gone.push(folder);
+      }
+    }
+    return gone;
+  }
+  /**
+   * 把附件图片搬进另一个文件夹，并把所有文章、笔记里指向它们的引用改成新地址。
+   * 草稿另外记进对照表（index 里的 attachmentAliases）：页面里的正文还带着旧地址时，下次保存自动换成新地址。
+   * 搬空了的文件夹（只剩 .DS_Store 的也算）删掉。
+   * @param {Array<[string, string]>} entries [图片的仓库路径, 目标文件夹]
+   * @param {string} [skip] 这篇文章的文件马上由调用方重写，这里不改它文件里的引用
+   * @param {ReturnType<Vault["attachmentUsage"]>} [usage] 调用方已经查过引用就传进来，不再读一遍
+   * @returns {{ moved: Array<{ from: string, to: string }>, pruned: string[] }}
+   *   moved 的 from 是搬之前的仓库路径，to 是现在的（目标里已有同名的同一张图时没有搬文件，只把引用并过去）；pruned 是删掉的文件夹
+   */
+  relocate(entries, skip = "", usage = this.attachmentUsage()) {
+    const images = this.attachmentImages();
+    const moved = new Map();
+    for (const [from, folder] of entries) {
+      if (moved.has(from)) continue;
+      const to = this.moveImage(from, folder);
+      if (to !== from) moved.set(from, to);
+    }
+    if (!moved.size) return { moved: [], pruned: [] };
+    const targets = new Map(
+      [...moved].map(([from, to]) => [fileKey(this.p(from)), to]),
+    );
+    const byPath = new Map(
+      Object.entries(this.index).map(([id, v]) => [v.path, id]),
+    );
+    for (const note of usage.notes) {
+      if (note.rel === skip || !note.files.some((f) => targets.has(fileKey(f))))
+        continue;
+      const id = note.id || byPath.get(note.rel);
+      const next = this.rewriteImageRefs(note.raw, note.rel, targets, images);
+      if (next !== note.raw) {
+        atomic(this.p(note.rel), next);
+        // 页面里这篇草稿还是旧正文：让「磁盘上写的是什么」的记录跟上，下次保存不报「已在外部修改」
+        const hit = this.cache.get(id);
+        if (hit) this.cache.set(id, { ...hit, raw: next });
+      }
+      if (this.index[id]?.status === "draft")
+        this.index[id].attachmentAliases = {
+          ...this.index[id].attachmentAliases,
+          ...Object.fromEntries(moved),
+        };
+    }
+    this.writeJSON(this.meta + "/index.json", this.index);
+    return {
+      moved: [...moved].map(([from, to]) => ({ from, to })),
+      pruned: this.pruneFolders([...moved.keys()].map(folderOf)),
+    };
+  }
+  /**
+   * 文章改名时，把它放在占位文件夹（未命名草稿 / 未命名文章）里的图片搬进以新文件名命名的文件夹（见 relocate）。
+   * 占位文件夹是所有还没起名的文章共用的，不搬的话起名之后图片还会一直留在「未命名草稿」里。
+   * 被别的文章、笔记引用的图片不动，它们还指着这里。新名字还是占位名时不搬。
+   * @param {string} body 还没按对照表换地址的正文（canonical 之后）
+   * @param {(all: string, inner: string) => string} settle saveDoc 里换地址的那一步
+   * @param {Record<string, string>} aliases 这篇文章的对照表，就是 saveDoc 手里的那份，这里会往里加
+   * @param {string} old 改名前的文章路径
+   * @param {string} dest 改名后的文章路径
+   */
+  nameAttachmentFolder(body, settle, aliases, old, dest) {
+    const to = path.basename(dest, ".md");
+    if (isPlaceholderName(to)) return;
+    const WIKI = /!\[\[([^\]]+)\]\]/g;
+    const shown = [...body.matchAll(WIKI)];
+    const actual = body.replace(WIKI, settle);
+    const mine = this.attachmentRefs(actual).filter((r) =>
+      isPlaceholderName(path.posix.basename(folderOf(r))),
+    );
+    if (!mine.length) return;
+    const usage = this.attachmentUsage();
+    const taken = new Set();
+    for (const n of usage.notes)
+      if (n.rel !== old) for (const f of n.files) taken.add(fileKey(f));
+    const exclusive = mine.filter((r) => !taken.has(fileKey(this.p(r))));
+    if (!exclusive.length) return;
+    const moved = new Map(
+      this.relocate(
+        exclusive.map((r) => [r, this.attachmentFolder(to)]),
+        old,
+        usage,
+      ).moved.map((m) => [m.from, m.to]),
+    );
+    // 页面里的正文带的是它最早写下的那个地址：记下「页面里写的 → 现在的地址」
+    const now = [...actual.matchAll(WIKI)].map((m) =>
+      currentRef(m[1].split("|")[0], aliases),
+    );
+    shown.forEach((m, i) => {
+      if (moved.has(now[i])) aliases[m[1].split("|")[0]] = moved.get(now[i]);
+    });
   }
   materials() {
     return files(this.p("00_wiki"))
@@ -1479,4 +1857,5 @@ module.exports = {
   normalizeAccountMode,
   normalizeAccountEntry,
   normalizePublishAt,
+  isPlaceholderName,
 };

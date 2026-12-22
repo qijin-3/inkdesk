@@ -158,8 +158,13 @@ function image(core, payload = {}) {
   } else {
     return null;
   }
-  return core.vault.image(
-    path.basename(core.vault.index[doc.id].path, ".md"),
+  // 文件夹跟着文章已有的图片走（改过标题也不会另建一个），见 vault.articleFolder
+  const item = core.vault.index[doc.id];
+  return core.vault.imageIn(
+    core.vault.articleFolder(
+      core.vault.attachmentRefs(doc.body, item.attachmentAliases),
+      path.basename(item.path, ".md"),
+    ),
     bytes,
     ext,
   );

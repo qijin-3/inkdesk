@@ -105,3 +105,23 @@ test("image：拖进来的文件按本地路径存进这篇文章的附件文件
   assert.deepEqual(read, []);
   assert.equal(fs.readdirSync(path.join(vaultRoot, "Attachment", "没图的文章")).length, 1, "被拒绝的不落盘");
 });
+
+test("openAttachmentFolder：文章改过名时打开图片实际所在的文件夹，不是以新文件名命名的那个", async (t) => {
+  const { core, vaultRoot } = open(t);
+  const calls = stubOpen(t);
+  // 以前改名留下的：文章文件叫「新名」，图片还在「旧名」里，另外多出一个以新名字命名的文件夹
+  const ref = "![[Attachment/旧名/file-20261219120000000.png]]";
+  for (const rel of ["Attachment/旧名/file-20261219120000000.png", "Attachment/新名/file-20261219130000000.png"]) {
+    fs.mkdirSync(path.dirname(path.join(vaultRoot, rel)), { recursive: true });
+    fs.writeFileSync(path.join(vaultRoot, rel), "png");
+  }
+  fs.writeFileSync(path.join(vaultRoot, "Demo_AI", "02_Drafts", "新名.md"), `---\n标题: 新名\n---\n正文\n\n${ref}`);
+  fs.writeFileSync(path.join(vaultRoot, "Demo_AI", "03_Archive", "已发改名.md"), `---\n标题: 已发改名\n---\n正文\n\n${ref}`);
+  core.reload();
+  const id = Object.entries(core.vault.index).find(([, v]) => v.path === "Demo_AI/02_Drafts/新名.md")[0];
+  const where = fs.realpathSync(path.join(vaultRoot, "Attachment", "旧名"));
+  assert.equal(core.openAttachmentFolder({ id }), where);
+  // 已发布预览里只有文章的仓库路径
+  assert.equal(core.openAttachmentFolder({ path: "Demo_AI/03_Archive/已发改名.md" }), where);
+  assert.deepEqual(calls, [["open", [where]], ["open", [where]]]);
+});
